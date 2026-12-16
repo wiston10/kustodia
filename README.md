@@ -42,6 +42,17 @@ Con Docker: `docker compose up -d --build` (db, api y web detrás de Traefik).
 Primera organización: `POST /api/v1/auth/register` con `organizationName`, `sector`
 (`educacion`, `empresa`, `salud`, `eventos`, `municipio`, `coworking`, `otro`), `name`, `email` y `password`.
 
+## Super admin de la plataforma
+
+No hay cuentas por defecto. Para crear (o cambiar la clave de) un super admin:
+
+```bash
+SUPERADMIN_EMAIL=tu@correo.com SUPERADMIN_NAME="Tu nombre" SUPERADMIN_PASSWORD='clave-de-12-o-más' npm run superadmin
+```
+
+En Docker/App Runner: `node dist/createSuperadmin.js` con esas variables. Entra en `/plataforma` para ver todas las
+organizaciones, cambiar su plan y límite de activos, o suspenderlas (pierden acceso de inmediato).
+
 ## Despliegue en AWS Amplify
 
 Amplify publica solo la web. La API (`apps/api/Dockerfile`) va en App Runner o ECS y la base de datos en RDS PostgreSQL.

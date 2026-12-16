@@ -10,7 +10,8 @@
     "start": "node dist/server.js",
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
-    "migrate": "tsx --env-file=../../.env src/db/migrate.ts"
+    "migrate": "tsx --env-file=../../.env src/db/migrate.ts",
+    "superadmin": "tsx --env-file=../../.env src/db/createSuperadmin.ts"
   },
   "dependencies": {
     "@kustodia/shared": "*",

@@ -15,6 +15,7 @@
     "build": "npm run build -w @kustodia/api && npm run build -w @kustodia/web",
     "typecheck": "npm run typecheck -w @kustodia/shared && npm run typecheck -w @kustodia/api && npm run typecheck -w @kustodia/web",
     "test": "npm run test -w @kustodia/shared && npm run test -w @kustodia/web && npm run test -w @kustodia/api",
-    "migrate": "npm run migrate -w @kustodia/api"
+    "migrate": "npm run migrate -w @kustodia/api",
+    "superadmin": "npm run superadmin -w @kustodia/api"
   }
 }

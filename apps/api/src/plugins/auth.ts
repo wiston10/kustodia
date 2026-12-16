@@ -10,6 +10,8 @@ export interface TokenClaims {
   orgId: string;
   role: UserRole;
   name: string;
+  /** Solo en tokens de super admin de la plataforma. */
+  kind?: 'platform';
 }
 
 declare module '@fastify/jwt' {
@@ -23,6 +25,8 @@ declare module 'fastify' {
   interface FastifyInstance {
     /** preHandler: exige sesión válida de un usuario activo y, si se indican, uno de los roles. */
     requireAuth(roles?: UserRole[]): (req: FastifyRequest, reply: FastifyReply) => Promise<void>;
+    /** preHandler: exige sesión de un super admin activo de la plataforma. */
+    requirePlatform(): (req: FastifyRequest, reply: FastifyReply) => Promise<void>;
   }
 }
 
@@ -43,16 +47,32 @@ export default fp<{ secret: string; expiresIn: string; db: Db }>(async (app, opt
       } catch {
         throw new AppError('UNAUTHORIZED', 'Sesión inválida o vencida. Inicia sesión de nuevo.');
       }
-      // El rol y el estado se leen de la base: un usuario desactivado pierde acceso de inmediato.
+      if (req.user.kind === 'platform') throw new AppError('FORBIDDEN', 'Usa una cuenta de la organización.');
+      // El rol y el estado se leen de la base: un usuario desactivado (o su organización suspendida) pierde acceso de inmediato.
       const { rows } = await opts.db.pool.query(
-        'SELECT role, is_active FROM users WHERE id = $1 AND org_id = $2',
+        `SELECT u.role, u.is_active AND o.is_active AS is_active
+           FROM users u JOIN organizations o ON o.id = u.org_id
+          WHERE u.id = $1 AND u.org_id = $2`,
         [req.user.sub, req.user.orgId]
       );
-      if (!rows[0] || !rows[0].is_active) throw new AppError('UNAUTHORIZED', 'Usuario inactivo.');
+      if (!rows[0] || !rows[0].is_active) throw new AppError('UNAUTHORIZED', 'Usuario u organización inactivos.');
       req.user.role = rows[0].role;
       if (roles && !roles.includes(req.user.role)) {
         throw new AppError('FORBIDDEN', 'No tienes permiso para esta acción.');
       }
+    };
+  });
+
+  app.decorate('requirePlatform', () => {
+    return async (req: FastifyRequest, _reply: FastifyReply) => {
+      try {
+        await req.jwtVerify();
+      } catch {
+        throw new AppError('UNAUTHORIZED', 'Sesión inválida o vencida. Inicia sesión de nuevo.');
+      }
+      if (req.user.kind !== 'platform') throw new AppError('FORBIDDEN', 'Solo para super administradores.');
+      const { rows } = await opts.db.pool.query('SELECT is_active FROM platform_admins WHERE id = $1', [req.user.sub]);
+      if (!rows[0]?.is_active) throw new AppError('UNAUTHORIZED', 'Super administrador inactivo.');
     };
   });
 });

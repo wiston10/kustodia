@@ -105,6 +105,7 @@ export async function authRoutes(
     }
     opts.throttle.recordSuccess(key);
     const org = (await db.pool.query('SELECT * FROM organizations WHERE id = $1', [user.org_id])).rows[0];
+    if (!org.is_active) throw new AppError('FORBIDDEN', 'Tu organización está suspendida. Contacta al soporte de Kustodia.');
     const claims: TokenClaims = { sub: user.id, orgId: user.org_id, role: user.role, name: user.name };
     return { token: app.jwt.sign(claims), user: toUser(user), org: toOrg(org) };
   });

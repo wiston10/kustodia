@@ -6,7 +6,8 @@ const pkg = JSON.parse(readFileSync(new URL('./package.json', import.meta.url), 
 const external = Object.keys(pkg.dependencies).filter((d) => !d.startsWith('@kustodia/'));
 
 await build({
-  entryPoints: ['src/server.ts', 'src/db/migrate.ts'],
+  // Salida plana: dist/server.js, dist/migrate.js y dist/createSuperadmin.js (los usa el Dockerfile)
+  entryPoints: { server: 'src/server.ts', migrate: 'src/db/migrate.ts', createSuperadmin: 'src/db/createSuperadmin.ts' },
   outdir: 'dist',
   bundle: true,
   platform: 'node',

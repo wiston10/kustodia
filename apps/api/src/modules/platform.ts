@@ -1,0 +1,88 @@
+import type { FastifyInstance } from 'fastify';
+import { z } from 'zod';
+import type { Db } from '../db/db';
+import { AppError } from '../lib/errors';
+import type { LoginThrottle } from '../lib/loginThrottle';
+import { verifyPassword } from '../lib/password';
+import type { TokenClaims } from '../plugins/auth';
+
+const loginBody = z.object({ email: z.string().trim().toLowerCase().email(), password: z.string().min(1).max(200) });
+const orgPatch = z
+  .object({
+    plan: z.enum(['gratis', 'basico', 'pro', 'empresarial']),
+    assetLimit: z.number().int().min(0).max(1_000_000),
+    isActive: z.boolean(),
+  })
+  .partial();
+
+/** Rutas del super admin: ve y gestiona todas las organizaciones. */
+export async function platformRoutes(app: FastifyInstance, opts: { db: Db; throttle: LoginThrottle }) {
+  const { db } = opts;
+  const limit = { config: { rateLimit: { max: 10, timeWindow: '1 minute' } } };
+
+  app.post('/platform/login', limit, async (req) => {
+    const body = loginBody.parse(req.body);
+    const key = `platform:${body.email}`;
+    const locked = opts.throttle.lockedSeconds(key);
+    if (locked > 0) {
+      throw new AppError('LOCKED', `Demasiados intentos fallidos. Intenta de nuevo en ${locked} segundos.`, {
+        retryAfterSeconds: locked,
+      });
+    }
+    const admin = (await db.pool.query('SELECT * FROM platform_admins WHERE lower(email) = $1', [body.email])).rows[0];
+    const ok = await verifyPassword(body.password, admin?.password_hash);
+    if (!admin || !ok || !admin.is_active) {
+      opts.throttle.recordFailure(key);
+      throw new AppError('UNAUTHORIZED', 'Correo o contraseña incorrectos.');
+    }
+    opts.throttle.recordSuccess(key);
+    const claims: TokenClaims = { sub: admin.id, orgId: '', role: 'owner', name: admin.name, kind: 'platform' };
+    return { token: app.jwt.sign(claims, { expiresIn: '4h' }), admin: { id: admin.id, name: admin.name, email: admin.email } };
+  });
+
+  app.get('/platform/me', { preHandler: app.requirePlatform() }, async (req) => {
+    const a = (await db.pool.query('SELECT id, name, email FROM platform_admins WHERE id = $1', [req.user.sub])).rows[0];
+    return { admin: a };
+  });
+
+  app.get('/platform/organizations', { preHandler: app.requirePlatform() }, async () => {
+    const { rows } = await db.pool.query(`
+      SELECT o.*,
+        (SELECT count(*) FROM users u WHERE u.org_id = o.id)::int AS users,
+        (SELECT count(*) FROM assets a WHERE a.org_id = o.id)::int AS assets,
+        (SELECT count(*) FROM loans l WHERE l.org_id = o.id AND l.returned_at IS NULL)::int AS open_loans,
+        (SELECT min(email) FROM users u WHERE u.org_id = o.id AND u.role = 'owner') AS owner_email
+      FROM organizations o ORDER BY o.created_at DESC`);
+    return rows.map(toPlatformOrg);
+  });
+
+  app.patch<{ Params: { id: string } }>('/platform/organizations/:id', { preHandler: app.requirePlatform() }, async (req) => {
+    const id = z.string().uuid().parse(req.params.id);
+    const body = orgPatch.parse(req.body);
+    const { rows } = await db.pool.query(
+      `UPDATE organizations SET
+         plan = COALESCE($2, plan), asset_limit = COALESCE($3, asset_limit), is_active = COALESCE($4, is_active)
+       WHERE id = $1 RETURNING *, 0 AS users, 0 AS assets, 0 AS open_loans, NULL AS owner_email`,
+      [id, body.plan ?? null, body.assetLimit ?? null, body.isActive ?? null]
+    );
+    if (!rows[0]) throw new AppError('NOT_FOUND', 'Organización no encontrada.');
+    return toPlatformOrg(rows[0]);
+  });
+}
+
+function toPlatformOrg(r: Record<string, any>) {
+  return {
+    id: r.id,
+    name: r.name,
+    slug: r.slug,
+    sector: r.sector,
+    plan: r.plan,
+    assetLimit: r.asset_limit,
+    isActive: r.is_active,
+    createdAt: new Date(r.created_at).toISOString(),
+    users: r.users,
+    assets: r.assets,
+    openLoans: r.open_loans,
+    ownerEmail: r.owner_email,
+  };
+}

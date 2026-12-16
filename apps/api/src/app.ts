@@ -15,6 +15,7 @@ import { borrowerRoutes } from './modules/borrowers';
 import { createLoanService, loanRoutes } from './modules/loans';
 import { reservationRoutes } from './modules/reservations';
 import { dashboardRoutes } from './modules/dashboard';
+import { platformRoutes } from './modules/platform';
 
 export interface AppDeps {
   db: Db;
@@ -75,6 +76,7 @@ export async function buildApp(deps: AppDeps) {
       await v1.register(loanRoutes, { db, loans, clock });
       await v1.register(reservationRoutes, { db, clock });
       await v1.register(dashboardRoutes, { db, clock });
+      await v1.register(platformRoutes, { db, throttle });
     },
     { prefix: '/api/v1' }
   );
