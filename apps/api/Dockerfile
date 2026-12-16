@@ -19,7 +19,8 @@ COPY apps/api/package.json ./package.json
 RUN node -e "const p=require('./package.json');delete p.devDependencies;delete p.dependencies['@kustodia/shared'];require('fs').writeFileSync('package.json',JSON.stringify(p))" \
  && npm install --omit=dev --no-audit --no-fund
 COPY --from=build /repo/apps/api/dist ./dist
-COPY db/migrations ./migrations
+COPY --chown=node:node db/migrations ./migrations
+RUN chmod -R a+rX /app/migrations
 USER node
 EXPOSE 4000
 HEALTHCHECK --interval=30s --timeout=5s --start-period=10s --retries=3 \

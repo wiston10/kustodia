@@ -58,7 +58,7 @@ export function PlatformApp() {
     <div className="mx-auto max-w-6xl p-4 md:p-8">
       <div className="mb-6 flex items-center justify-between">
         <div>
-          <div className="text-lg font-extrabold text-brand-700">Kustodia · Plataforma</div>
+          <div className="text-lg font-extrabold text-brand-700">Kustodia · Admin</div>
           <div className="text-xs text-slate-500">{admin.name}</div>
         </div>
         <Button variant="ghost" onClick={logout}>

@@ -9,6 +9,8 @@ services:
       POSTGRES_DB: ${POSTGRES_DB:-kustodia}
       POSTGRES_USER: ${POSTGRES_USER:-kustodia}
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Define POSTGRES_PASSWORD en .env}
+    ports:
+      - "127.0.0.1:5433:5432"
     volumes:
       - kustodia_data:/var/lib/postgresql/data
     healthcheck:
