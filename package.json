@@ -2,16 +2,19 @@
   "name": "kustodia",
   "private": true,
   "type": "module",
+  "engines": {
+    "node": ">=20.6"
+  },
   "workspaces": [
     "apps/*",
     "packages/*"
   ],
   "scripts": {
-    "dev:api": "bun run --cwd apps/api dev",
-    "dev:web": "bun run --cwd apps/web dev",
-    "build": "bun run --cwd apps/api build && bun run --cwd apps/web build",
-    "typecheck": "bun run --cwd packages/shared typecheck && bun run --cwd apps/api typecheck && bun run --cwd apps/web typecheck",
-    "test": "bun run --cwd packages/shared test && bun run --cwd apps/web test && bun run --cwd apps/api test",
-    "migrate": "bun run --cwd apps/api migrate"
+    "dev:api": "npm run dev -w @kustodia/api",
+    "dev:web": "npm run dev -w @kustodia/web",
+    "build": "npm run build -w @kustodia/api && npm run build -w @kustodia/web",
+    "typecheck": "npm run typecheck -w @kustodia/shared && npm run typecheck -w @kustodia/api && npm run typecheck -w @kustodia/web",
+    "test": "npm run test -w @kustodia/shared && npm run test -w @kustodia/web && npm run test -w @kustodia/api",
+    "migrate": "npm run migrate -w @kustodia/api"
   }
 }

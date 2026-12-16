@@ -11,7 +11,7 @@
     "test": "vitest run"
   },
   "dependencies": {
-    "@kustodia/shared": "workspace:*",
+    "@kustodia/shared": "*",
     "jsqr": "^1.4.0",
     "lucide-react": "^0.546.0",
     "qrcode": "^1.5.4",

@@ -1,0 +1,18 @@
+# AWS Amplify Hosting: solo la web (apps/web). La API y Postgres van aparte (App Runner + RDS).
+# En la consola de Amplify define AMPLIFY_MONOREPO_APP_ROOT=apps/web y las reglas de rewrite del README.
+version: 1
+applications:
+  - appRoot: apps/web
+    frontend:
+      phases:
+        preBuild:
+          commands:
+            - nvm install 22 && nvm use 22
+            - (cd ../.. && npm ci --no-audit --no-fund)
+        build:
+          commands:
+            - npm run build
+      artifacts:
+        baseDirectory: dist
+        files:
+          - '**/*'

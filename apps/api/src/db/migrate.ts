@@ -1,6 +1,6 @@
 /**
  * Aplica en orden los .sql de db/migrations que aún no estén en schema_migrations.
- * Uso: bun run migrate   (lee DATABASE_URL; MIGRATIONS_DIR opcional)
+ * Uso: npm run migrate   (lee DATABASE_URL; MIGRATIONS_DIR opcional)
  */
 import { readdir, readFile } from 'node:fs/promises';
 import path from 'node:path';

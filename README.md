@@ -27,14 +27,14 @@ db/migrations/    Migraciones SQL en orden
 
 ## Desarrollo
 
-Requisitos: [Bun](https://bun.sh) 1.x, Node 20+ y PostgreSQL 15+.
+Requisitos: Node 20.6+ (con npm) y PostgreSQL 15+.
 
 ```bash
 cp .env.example .env     # completa los valores; el .env nunca se sube
-bun install
-bun run migrate          # crea el esquema en DATABASE_URL
-bun run dev:api          # http://localhost:4000/api/v1
-bun run dev:web          # http://localhost:3000 (redirige /api a la API)
+npm install
+npm run migrate          # crea el esquema en DATABASE_URL
+npm run dev:api          # http://localhost:4000/api/v1
+npm run dev:web          # http://localhost:3000 (redirige /api a la API)
 ```
 
 Con Docker: `docker compose up -d --build` (db, api y web detrás de Traefik).
@@ -42,12 +42,22 @@ Con Docker: `docker compose up -d --build` (db, api y web detrás de Traefik).
 Primera organización: `POST /api/v1/auth/register` con `organizationName`, `sector`
 (`educacion`, `empresa`, `salud`, `eventos`, `municipio`, `coworking`, `otro`), `name`, `email` y `password`.
 
+## Despliegue en AWS Amplify
+
+Amplify publica solo la web. La API (`apps/api/Dockerfile`) va en App Runner o ECS y la base de datos en RDS PostgreSQL.
+
+1. En Amplify conecta el repo, marca "monorepo" con la carpeta `apps/web` (usa `amplify.yml`) y define la variable `AMPLIFY_MONOREPO_APP_ROOT=apps/web`.
+2. En "Rewrites and redirects" agrega, en este orden:
+   - `/api/<*>` → `https://TU-API/api/<*>` (tipo 200, proxy): la web sigue llamando a `/api/v1` sin tocar CORS.
+   - `</^[^.]+$|\.(?!(css|gif|ico|jpg|js|png|txt|svg|woff|woff2|ttf|map|json|webmanifest)$)([^.]+$)/>` → `/index.html` (tipo 200): rutas de la SPA.
+3. En la API define `DATABASE_URL`, `API_JWT_SECRET`, `API_JWT_EXPIRES_IN`, `ALLOW_SIGNUP` y `API_PORT=4000`. Al arrancar aplica las migraciones.
+
 ## Calidad
 
 ```bash
-bun run typecheck
-bun run test       # shared, web (cola sin conexión, CSV) y API contra un Postgres real (TEST_DATABASE_URL)
-bun run build
+npm run typecheck
+npm run test       # shared, web (cola sin conexión, CSV) y API contra un Postgres real (TEST_DATABASE_URL)
+npm run build
 ```
 
 La CI (`.github/workflows/ci.yml`) levanta Postgres y ejecuta tipos, tests, build y gitleaks en cada push.

@@ -1,13 +1,15 @@
 # API de Kustodia. Se construye desde la raíz del repo:  docker build -f apps/api/Dockerfile .
-FROM oven/bun:1-alpine AS build
+FROM node:22-alpine AS build
 WORKDIR /repo
-COPY package.json bun.lock ./
+COPY package.json package-lock.json ./
+# Todos los package.json del workspace para que npm ci respete el package-lock.json
 COPY apps/api/package.json apps/api/
+COPY apps/web/package.json apps/web/
 COPY packages/shared/package.json packages/shared/
-RUN bun install --frozen-lockfile --filter @kustodia/api --filter @kustodia/shared
+RUN npm ci --no-audit --no-fund
 COPY packages/shared packages/shared
 COPY apps/api apps/api
-RUN cd apps/api && bun run build
+RUN npm run build -w @kustodia/api
 
 FROM node:20-alpine
 WORKDIR /app
