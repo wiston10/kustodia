@@ -1,0 +1,21 @@
+# Dependencias y builds
+node_modules/
+dist/
+*.tsbuildinfo
+coverage/
+
+# Variables de entorno (nunca subir secretos)
+.env
+.env.*
+!.env.example
+
+# Volcados de base de datos (pueden tener datos personales)
+*.dump
+**/dumps/
+
+# Logs y temporales
+*.log
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/

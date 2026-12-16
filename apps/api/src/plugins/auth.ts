@@ -1,0 +1,58 @@
+import fp from 'fastify-plugin';
+import fastifyJwt from '@fastify/jwt';
+import type { FastifyReply, FastifyRequest } from 'fastify';
+import type { UserRole } from '@kustodia/shared';
+import { AppError } from '../lib/errors';
+import type { Db } from '../db/db';
+
+export interface TokenClaims {
+  sub: string;
+  orgId: string;
+  role: UserRole;
+  name: string;
+}
+
+declare module '@fastify/jwt' {
+  interface FastifyJWT {
+    payload: TokenClaims;
+    user: TokenClaims;
+  }
+}
+
+declare module 'fastify' {
+  interface FastifyInstance {
+    /** preHandler: exige sesión válida de un usuario activo y, si se indican, uno de los roles. */
+    requireAuth(roles?: UserRole[]): (req: FastifyRequest, reply: FastifyReply) => Promise<void>;
+  }
+}
+
+/** Atajos de roles. */
+export const ROLES = {
+  manage: ['owner', 'admin'] as UserRole[],
+  operate: ['owner', 'admin', 'operador'] as UserRole[],
+  read: ['owner', 'admin', 'operador', 'consulta'] as UserRole[],
+};
+
+export default fp<{ secret: string; expiresIn: string; db: Db }>(async (app, opts) => {
+  await app.register(fastifyJwt, { secret: opts.secret, sign: { expiresIn: opts.expiresIn } });
+
+  app.decorate('requireAuth', (roles?: UserRole[]) => {
+    return async (req: FastifyRequest, _reply: FastifyReply) => {
+      try {
+        await req.jwtVerify();
+      } catch {
+        throw new AppError('UNAUTHORIZED', 'Sesión inválida o vencida. Inicia sesión de nuevo.');
+      }
+      // El rol y el estado se leen de la base: un usuario desactivado pierde acceso de inmediato.
+      const { rows } = await opts.db.pool.query(
+        'SELECT role, is_active FROM users WHERE id = $1 AND org_id = $2',
+        [req.user.sub, req.user.orgId]
+      );
+      if (!rows[0] || !rows[0].is_active) throw new AppError('UNAUTHORIZED', 'Usuario inactivo.');
+      req.user.role = rows[0].role;
+      if (roles && !roles.includes(req.user.role)) {
+        throw new AppError('FORBIDDEN', 'No tienes permiso para esta acción.');
+      }
+    };
+  });
+});

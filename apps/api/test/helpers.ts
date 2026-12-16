@@ -1,0 +1,83 @@
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import pg from 'pg';
+import { buildApp } from '../src/app';
+import { createDb } from '../src/db/db';
+import { migrate } from '../src/db/migrate';
+
+/**
+ * Cada archivo de tests crea una base de datos nueva en el Postgres de pruebas, aplica las
+ * migraciones reales y la borra al terminar. Requiere TEST_DATABASE_URL (usuario con CREATEDB).
+ */
+const ADMIN_URL = process.env.TEST_DATABASE_URL;
+const MIGRATIONS = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../../db/migrations');
+export const hasDb = Boolean(ADMIN_URL);
+
+export function testClock(start = new Date('2026-12-16T15:00:00Z')) {
+  let current = start;
+  return {
+    now: () => current,
+    set: (d: Date) => (current = d),
+    advanceHours: (h: number) => (current = new Date(current.getTime() + h * 3_600_000)),
+  };
+}
+
+export async function setupTestApp(clock = testClock()) {
+  if (!ADMIN_URL) throw new Error('Define TEST_DATABASE_URL para correr los tests de la API');
+  const name = `kustodia_test_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
+  const admin = new pg.Client({ connectionString: ADMIN_URL });
+  await admin.connect();
+  await admin.query(`CREATE DATABASE ${name}`);
+  await admin.end();
+
+  const url = new URL(ADMIN_URL);
+  url.pathname = `/${name}`;
+  await migrate(url.toString(), MIGRATIONS, () => {});
+  const pool = new pg.Pool({ connectionString: url.toString(), max: 10 });
+  const app = await buildApp({
+    db: createDb(pool),
+    jwtSecret: 'secreto-de-pruebas-solo-para-tests-0123456789',
+    bcryptRounds: 4,
+    loginMaxAttempts: 3,
+    clock,
+  });
+
+  async function teardown() {
+    await app.close();
+    await pool.end();
+    const a = new pg.Client({ connectionString: ADMIN_URL });
+    await a.connect();
+    await a.query(`DROP DATABASE IF EXISTS ${name} WITH (FORCE)`);
+    await a.end();
+  }
+
+  type Method = 'GET' | 'POST' | 'PATCH';
+  const call = async (method: Method, url: string, token?: string, payload?: unknown) => {
+    const res = await app.inject({
+      method,
+      url: `/api/v1${url}`,
+      headers: token ? { authorization: `Bearer ${token}` } : {},
+      ...(payload !== undefined ? { payload: payload as object } : {}),
+    });
+    return { status: res.statusCode, body: res.body ? res.json() : null };
+  };
+
+  return { app, pool, clock, call, teardown };
+}
+
+export type TestApp = Awaited<ReturnType<typeof setupTestApp>>;
+
+/** Registra una organización y devuelve el token del dueño. */
+export async function registerOrg(t: TestApp, name = 'Colegio Demo', sector = 'educacion', email = `dueno-${Math.random().toString(36).slice(2, 7)}@demo.co`) {
+  const r = await t.call('POST', '/auth/register', undefined, {
+    organizationName: name,
+    sector,
+    name: 'Dueña Demo',
+    email,
+    password: 'ClaveSegura1',
+  });
+  if (r.status !== 201) throw new Error(JSON.stringify(r.body));
+  return { token: r.body.token as string, org: r.body.org, user: r.body.user, email };
+}
+
+export const PHOTO = 'data:image/jpeg;base64,/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDAP////////////////////////////////////////////////////////////////////////////////////8=';

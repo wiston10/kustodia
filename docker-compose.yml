@@ -1,0 +1,62 @@
+# Kustodia - Postgres + API + Web (Nginx). Web publicada vía Traefik en KUSTODIA_DOMAIN.
+# Todos los valores sensibles vienen del .env (ver .env.example).
+services:
+  db:
+    image: postgres:17-alpine
+    container_name: kustodia_db
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB:-kustodia}
+      POSTGRES_USER: ${POSTGRES_USER:-kustodia}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Define POSTGRES_PASSWORD en .env}
+    volumes:
+      - kustodia_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB}"]
+      interval: 8s
+      timeout: 5s
+      retries: 10
+    networks: [kustodia_internal]
+
+  api:
+    build:
+      context: .
+      dockerfile: apps/api/Dockerfile
+    container_name: kustodia_api
+    restart: unless-stopped
+    depends_on:
+      db:
+        condition: service_healthy
+    environment:
+      NODE_ENV: production
+      DATABASE_URL: postgres://${POSTGRES_USER:-kustodia}:${POSTGRES_PASSWORD}@db:5432/${POSTGRES_DB:-kustodia}
+      API_JWT_SECRET: ${API_JWT_SECRET:?Define API_JWT_SECRET en .env (32+ caracteres)}
+      API_JWT_EXPIRES_IN: ${API_JWT_EXPIRES_IN:-12h}
+      API_CORS_ORIGIN: ${API_CORS_ORIGIN:-}
+      ALLOW_SIGNUP: ${ALLOW_SIGNUP:-true}
+    networks: [kustodia_internal]
+
+  web:
+    build:
+      context: .
+      dockerfile: apps/web/Dockerfile
+    container_name: kustodia_web
+    restart: unless-stopped
+    depends_on: [api]
+    networks: [kustodia_internal, public]
+    labels:
+      - "traefik.enable=true"
+      - "traefik.docker.network=public"
+      - "traefik.http.routers.kustodia.rule=Host(`${KUSTODIA_DOMAIN:?Define KUSTODIA_DOMAIN en .env}`)"
+      - "traefik.http.services.kustodia.loadbalancer.server.port=80"
+
+volumes:
+  kustodia_data:
+    name: kustodia_data
+
+networks:
+  kustodia_internal:
+    internal: true
+  public:
+    name: public
+    external: true
