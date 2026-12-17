@@ -39,6 +39,8 @@ Kustodia resuelve lo mismo en todos: **entregar, recibir y rendir cuentas en dos
 | **Mantenimiento** | Lo que vuelve dañado pasa solo a mantenimiento, con registro de arreglo y costo. |
 | **Historial completo** | Quién tuvo cada activo, cuándo y en qué estado lo devolvió. |
 | **Multi-organización** | Plantillas por sector, límite de activos por plan y consola de super admin. |
+| **Acceso seguro** | Clave dinámica de 4 dígitos en el login y entrada con Face ID, Touch ID o huella. |
+| **App instalable** | Se instala en iPhone, Android y computador desde el navegador y abre sin conexión. |
 
 ## Estructura del proyecto
 
@@ -105,6 +107,9 @@ Las variables principales:
 | `API_JWT_SECRET` | *(generado)* | Firma las sesiones. Nunca lo compartas. |
 | `API_JWT_EXPIRES_IN` | `12h` | Duración de la sesión. |
 | `ALLOW_SIGNUP` | `true` | Permite registrar organizaciones nuevas. |
+| `DYNAMIC_CODE` | `true` | Pide la clave dinámica de 4 dígitos en el login. |
+| `WEBAUTHN_RP_ID` | `localhost` | Dominio de la web para Face ID / huella, sin `https://`. |
+| `WEBAUTHN_ORIGIN` | `http://localhost:3000` | URL exacta de la web (varias separadas por coma). |
 
 > [!IMPORTANT]
 > El archivo `.env` está en `.gitignore` y **nunca** debe subirse al repositorio.
@@ -131,7 +136,7 @@ docker start kustodia-db
 npm run migrate
 ```
 
-Verás `==> aplicando 001_init.sql`, `==> aplicando 002_platform.sql` y al final `Migraciones al día.`
+Verás `==> aplicando 001_init.sql`, `002_platform.sql`, `003_passkeys.sql` y al final `Migraciones al día.`
 
 ### 6. Arrancar la API y la web
 
@@ -172,6 +177,25 @@ npm run superadmin
 ```
 
 Entra en **http://localhost:3000/plataforma**. Si vuelves a correr el comando con el mismo correo, se cambia la clave.
+
+### Clave dinámica y Face ID / huella
+
+- **Clave dinámica:** el login muestra 4 dígitos que la API cambia cada 45 segundos. Hay que copiarlos para entrar;
+  cada clave sirve una sola vez. Frena robots y ataques automatizados. Se apaga con `DYNAMIC_CODE=false`.
+- **Face ID / huella:** cada usuario lo activa en **Ajustes → Face ID / huella → Activar en este dispositivo**. Desde
+  ahí, en el login aparece **Ingresar con Face ID / huella**, sin correo ni clave. Usa WebAuthn (passkeys): la
+  biometría nunca sale del teléfono y la API solo guarda una llave pública.
+- Face ID funciona en `localhost` y en sitios con **HTTPS**. En producción define `WEBAUTHN_RP_ID` y `WEBAUTHN_ORIGIN`
+  con el dominio de Amplify; si cambias de dominio, cada usuario debe volver a activarlo.
+
+### Instalar como app
+
+- **iPhone / iPad:** abre la web en Safari → Compartir → **Agregar a inicio**.
+- **Android:** Chrome → menú → **Instalar app**.
+- **Computador:** Chrome o Edge → icono de instalar en la barra de direcciones.
+
+La app instalada abre a pantalla completa, guarda la interfaz para abrir sin internet y el escáner sigue
+encolando préstamos sin conexión.
 
 ## Pruebas y calidad
 
@@ -233,7 +257,7 @@ Crea el servicio en App Runner con esa imagen y esta configuración:
 |---|---|
 | Puerto | `4000` |
 | Health check | HTTP, ruta `/api/v1/health` |
-| Variables | `DATABASE_URL`, `API_JWT_SECRET`, `API_JWT_EXPIRES_IN`, `ALLOW_SIGNUP`, `API_PORT=4000` |
+| Variables | `DATABASE_URL`, `API_JWT_SECRET`, `API_JWT_EXPIRES_IN`, `ALLOW_SIGNUP`, `API_PORT=4000`, `WEBAUTHN_RP_ID` y `WEBAUTHN_ORIGIN` (dominio de Amplify) |
 
 Al arrancar, la API aplica las migraciones sola. Para crear el super admin en AWS, ejecuta
 `node dist/createSuperadmin.js` con las variables `SUPERADMIN_*` y la `DATABASE_URL` de RDS.
@@ -280,6 +304,8 @@ Todas las rutas cuelgan de `/api/v1`.
 | Sanciones | `GET/POST /sanctions`, `POST /sanctions/:id/lift` |
 | Mantenimiento | `POST /assets/:id/maintenance`, `POST /maintenance/:id/close`, `GET /maintenance` |
 | Panel | `GET /dashboard` |
+| Face ID / huella | `GET /auth/passkeys`, `POST /auth/passkeys/register/options`, `POST /auth/passkeys/register/verify`, `DELETE /auth/passkeys/:id`, `POST /auth/passkeys/login/options`, `POST /auth/passkeys/login/verify` |
+| Clave dinámica | `POST /auth/dynamic-code` |
 | Plataforma | `POST /platform/login`, `GET /platform/me`, `GET /platform/organizations`, `PATCH /platform/organizations/:id` |
 
 **Roles:** `owner` (dueño), `admin`, `operador` (presta y devuelve) y `consulta` (solo lectura).

@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import { LogOut } from 'lucide-react';
 import { Alert, Button, Card, Field, inputCls } from '../ui';
+import { DynamicCodeField, useDynamicCode } from '../lib/security';
 
 /** Consola del super admin en /plataforma. Usa su propia sesión, separada de la de las organizaciones. */
 const TOKEN_KEY = 'kustodia.platformToken';
@@ -75,17 +76,19 @@ function PlatformLogin({ onLogin }: { onLogin: (a: { name: string }) => void }) 
   const [password, setPassword] = useState('');
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const dynamic = useDynamicCode();
 
   async function submit(e: React.FormEvent) {
     e.preventDefault();
     setBusy(true);
     setError(null);
     try {
-      const r = await call<{ token: string; admin: { name: string } }>('/login', { body: { email, password } });
+      const r = await call<{ token: string; admin: { name: string } }>('/login', { body: { email, password, ...dynamic.fields() } });
       localStorage.setItem(TOKEN_KEY, r.token);
       onLogin(r.admin);
     } catch (err) {
       setError((err as Error).message);
+      dynamic.refresh();
     } finally {
       setBusy(false);
     }
@@ -103,6 +106,7 @@ function PlatformLogin({ onLogin }: { onLogin: (a: { name: string }) => void }) 
           <Field label="Contraseña">
             <input className={inputCls} type="password" value={password} onChange={(e) => setPassword(e.target.value)} required />
           </Field>
+          <DynamicCodeField state={dynamic} />
           {error && <Alert>{error}</Alert>}
           <Button className="w-full" disabled={busy}>
             Entrar

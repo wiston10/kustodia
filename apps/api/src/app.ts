@@ -16,6 +16,8 @@ import { createLoanService, loanRoutes } from './modules/loans';
 import { reservationRoutes } from './modules/reservations';
 import { dashboardRoutes } from './modules/dashboard';
 import { platformRoutes } from './modules/platform';
+import { passkeyRoutes, type WebAuthnConfig } from './modules/passkeys';
+import { DynamicCodes } from './lib/challenges';
 
 export interface AppDeps {
   db: Db;
@@ -26,6 +28,9 @@ export interface AppDeps {
   allowSignup?: boolean;
   loginMaxAttempts?: number;
   clock?: Clock;
+  /** Exigir la clave dinámica en el login (por defecto sí). */
+  requireDynamicCode?: boolean;
+  webauthn?: WebAuthnConfig;
   logger?: FastifyServerOptions['logger'];
 }
 
@@ -62,6 +67,8 @@ export async function buildApp(deps: AppDeps) {
 
   const loans = createLoanService(db, clock);
   const throttle = new LoginThrottle(deps.loginMaxAttempts ?? 5, 5 * 60_000, clock);
+  const dynamicCodes = deps.requireDynamicCode === false ? null : new DynamicCodes(clock);
+  const webauthn: WebAuthnConfig = deps.webauthn ?? { rpID: 'localhost', rpName: 'Kustodia', origins: ['http://localhost:3000'] };
 
   await app.register(
     async (v1) => {
@@ -69,14 +76,15 @@ export async function buildApp(deps: AppDeps) {
         await db.pool.query('SELECT 1');
         return { status: 'ok' };
       });
-      await v1.register(authRoutes, { db, bcryptRounds, allowSignup: deps.allowSignup ?? true, throttle });
+      await v1.register(authRoutes, { db, bcryptRounds, allowSignup: deps.allowSignup ?? true, throttle, dynamicCodes });
+      await v1.register(passkeyRoutes, { db, webauthn, clock });
       await v1.register(organizationRoutes, { db, bcryptRounds });
       await v1.register(assetRoutes, { db, clock });
       await v1.register(borrowerRoutes, { db });
       await v1.register(loanRoutes, { db, loans, clock });
       await v1.register(reservationRoutes, { db, clock });
       await v1.register(dashboardRoutes, { db, clock });
-      await v1.register(platformRoutes, { db, throttle });
+      await v1.register(platformRoutes, { db, throttle, dynamicCodes });
     },
     { prefix: '/api/v1' }
   );

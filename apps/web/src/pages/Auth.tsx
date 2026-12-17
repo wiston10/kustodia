@@ -1,6 +1,8 @@
 import { useState } from 'react';
+import { Fingerprint } from 'lucide-react';
 import { SECTOR_TEMPLATES, type Sector } from '@kustodia/shared';
 import { api, session, type SessionInfo } from '../lib/api';
+import { biometricError, DynamicCodeField, startAuthentication, useBiometricsAvailable, useDynamicCode } from '../lib/security';
 import { Alert, Button, Card, Field, inputCls } from '../ui';
 
 export function AuthPage({ onLogin }: { onLogin: (s: SessionInfo) => void }) {
@@ -8,6 +10,8 @@ export function AuthPage({ onLogin }: { onLogin: (s: SessionInfo) => void }) {
   const [form, setForm] = useState({ email: '', password: '', name: '', organizationName: '', sector: 'educacion' as Sector });
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const dynamic = useDynamicCode();
+  const biometrics = useBiometricsAvailable();
   const set = (k: keyof typeof form) => (e: React.ChangeEvent<HTMLInputElement | HTMLSelectElement>) =>
     setForm({ ...form, [k]: e.target.value });
 
@@ -18,12 +22,29 @@ export function AuthPage({ onLogin }: { onLogin: (s: SessionInfo) => void }) {
     try {
       const r =
         mode === 'login'
-          ? await api('/auth/login', { body: { email: form.email, password: form.password } })
+          ? await api('/auth/login', { body: { email: form.email, password: form.password, ...dynamic.fields() } })
           : await api('/auth/register', { body: form });
       session.set(r.token);
       onLogin({ user: r.user, org: r.org });
     } catch (err) {
       setError((err as Error).message);
+      if (mode === 'login') dynamic.refresh(); // la clave dinámica es de un solo uso
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function loginWithBiometrics() {
+    setBusy(true);
+    setError(null);
+    try {
+      const { challengeId, options } = await api('/auth/passkeys/login/options', { body: {} });
+      const response = await startAuthentication({ optionsJSON: options });
+      const r = await api('/auth/passkeys/login/verify', { body: { challengeId, response } });
+      session.set(r.token);
+      onLogin({ user: r.user, org: r.org });
+    } catch (err) {
+      setError(biometricError(err));
     } finally {
       setBusy(false);
     }
@@ -78,11 +99,22 @@ export function AuthPage({ onLogin }: { onLogin: (s: SessionInfo) => void }) {
                 onChange={set('password')}
               />
             </Field>
+            {mode === 'login' && <DynamicCodeField state={dynamic} />}
             {error && <Alert>{error}</Alert>}
             <Button className="w-full" disabled={busy}>
               {busy ? 'Un momento…' : mode === 'login' ? 'Ingresar' : 'Crear y empezar gratis'}
             </Button>
           </form>
+          {mode === 'login' && biometrics && (
+            <>
+              <div className="my-4 flex items-center gap-3 text-[11px] font-semibold uppercase tracking-wider text-slate-400">
+                <span className="h-px flex-1 bg-slate-200" /> o con tu llave biométrica <span className="h-px flex-1 bg-slate-200" />
+              </div>
+              <Button type="button" variant="secondary" className="w-full border-brand-600 bg-brand-50 text-brand-800" disabled={busy} onClick={loginWithBiometrics}>
+                <Fingerprint size={18} /> Ingresar con Face ID / huella
+              </Button>
+            </>
+          )}
         </Card>
       </div>
     </div>

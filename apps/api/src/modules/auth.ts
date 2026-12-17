@@ -5,6 +5,7 @@ import type { Db } from '../db/db';
 import { isUniqueViolation } from '../db/db';
 import { AppError } from '../lib/errors';
 import { LoginThrottle } from '../lib/loginThrottle';
+import type { DynamicCodes } from '../lib/challenges';
 import { hashPassword, passwordPolicyError, verifyPassword } from '../lib/password';
 import type { TokenClaims } from '../plugins/auth';
 import { toOrg, toUser } from './mappers';
@@ -21,6 +22,8 @@ const registerBody = z.object({
 const loginBody = z.object({
   email: z.string().trim().toLowerCase().min(1).max(200),
   password: z.string().min(1).max(200),
+  dynamicCodeId: z.string().max(100).optional(),
+  dynamicCode: z.string().max(10).optional(),
 });
 
 export function slugify(name: string) {
@@ -37,7 +40,7 @@ export function slugify(name: string) {
 
 export async function authRoutes(
   app: FastifyInstance,
-  opts: { db: Db; bcryptRounds: number; allowSignup: boolean; throttle: LoginThrottle }
+  opts: { db: Db; bcryptRounds: number; allowSignup: boolean; throttle: LoginThrottle; dynamicCodes: DynamicCodes | null }
 ) {
   const { db } = opts;
   const limit = { config: { rateLimit: { max: 20, timeWindow: '1 minute' } } };
@@ -87,8 +90,19 @@ export async function authRoutes(
     return { token: app.jwt.sign(claims), ...result };
   });
 
+  // Clave dinámica: 4 dígitos que cambian cada 45 s y se copian en el login. Un solo uso.
+  app.post('/auth/dynamic-code', limit, async () => {
+    if (!opts.dynamicCodes) return { required: false };
+    return { required: true, ...opts.dynamicCodes.issue() };
+  });
+
   app.post('/auth/login', limit, async (req) => {
     const body = loginBody.parse(req.body);
+    if (opts.dynamicCodes && !opts.dynamicCodes.verify(body.dynamicCodeId, body.dynamicCode)) {
+      throw new AppError('BAD_REQUEST', 'La clave dinámica no coincide o ya venció. Copia la clave que se muestra ahora.', {
+        field: 'dynamicCode',
+      });
+    }
     const key = body.email;
     const locked = opts.throttle.lockedSeconds(key);
     if (locked > 0) {

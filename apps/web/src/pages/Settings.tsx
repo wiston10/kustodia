@@ -1,7 +1,8 @@
 import { useState } from 'react';
-import { LogOut } from 'lucide-react';
+import { Fingerprint, LogOut, Trash2 } from 'lucide-react';
 import type { AssetCategory, LoanPolicy, User, UserRole } from '@kustodia/shared';
 import { api, type SessionInfo } from '../lib/api';
+import { biometricError, deviceName, startRegistration, useBiometricsAvailable } from '../lib/security';
 import { Alert, Button, Card, Field, inputCls, PageHeader, useLoad } from '../ui';
 
 const ROLE_LABEL: Record<UserRole, string> = { owner: 'Dueño', admin: 'Administrador', operador: 'Operador', consulta: 'Consulta' };
@@ -21,6 +22,7 @@ export function SettingsPage({ info, onChange, onLogout }: { info: SessionInfo; 
       />
       <div className="grid gap-4 md:grid-cols-2">
         <PolicyCard info={info} editable={isOwner} onChange={onChange} />
+        <BiometricsCard />
         {canManage && <CategoriesCard />}
         {canManage && <TeamCard isOwner={isOwner} />}
         <Card className="text-sm">
@@ -178,6 +180,75 @@ function TeamCard({ isOwner }: { isOwner: boolean }) {
         <Button className="col-span-2">Agregar al equipo</Button>
       </form>
       {error && <div className="mt-2"><Alert>{error}</Alert></div>}
+    </Card>
+  );
+}
+
+interface Passkey {
+  id: string;
+  deviceName: string;
+  createdAt: string;
+  lastUsedAt: string | null;
+}
+
+/** Vincular Face ID / Touch ID / huella de este dispositivo para entrar sin clave. */
+function BiometricsCard() {
+  const available = useBiometricsAvailable();
+  const list = useLoad<Passkey[]>(() => api('/auth/passkeys'));
+  const [msg, setMsg] = useState<{ kind: 'ok' | 'error'; text: string } | null>(null);
+
+  async function enroll() {
+    setMsg(null);
+    try {
+      const options = await api('/auth/passkeys/register/options', { body: {} });
+      const response = await startRegistration({ optionsJSON: options });
+      await api('/auth/passkeys/register/verify', { body: { response, deviceName: deviceName() } });
+      setMsg({ kind: 'ok', text: 'Listo. La próxima vez puedes entrar con Face ID / huella.' });
+      list.reload();
+    } catch (e) {
+      setMsg({ kind: 'error', text: biometricError(e) });
+    }
+  }
+
+  async function remove(id: string) {
+    await api(`/auth/passkeys/${encodeURIComponent(id)}`, { method: 'DELETE' });
+    list.reload();
+  }
+
+  return (
+    <Card className="space-y-3 text-sm">
+      <h2 className="flex items-center gap-2 font-semibold">
+        <Fingerprint size={18} className="text-brand-700" /> Face ID / huella
+      </h2>
+      <p className="text-slate-600">
+        Entra sin escribir tu clave usando la biometría de tu dispositivo. Tu huella o tu rostro nunca salen del teléfono.
+      </p>
+      {list.data?.length ? (
+        <ul className="divide-y divide-slate-100 rounded-lg border border-slate-200">
+          {list.data.map((p) => (
+            <li key={p.id} className="flex items-center justify-between px-3 py-2">
+              <span>
+                <b>{p.deviceName}</b>
+                <span className="block text-xs text-slate-500">
+                  Vinculado {new Date(p.createdAt).toLocaleDateString()}
+                  {p.lastUsedAt ? ` · último uso ${new Date(p.lastUsedAt).toLocaleDateString()}` : ''}
+                </span>
+              </span>
+              <Button variant="ghost" onClick={() => remove(p.id)} aria-label="Quitar">
+                <Trash2 size={16} />
+              </Button>
+            </li>
+          ))}
+        </ul>
+      ) : null}
+      {available ? (
+        <Button variant="secondary" onClick={enroll}>
+          <Fingerprint size={16} /> Activar en este dispositivo
+        </Button>
+      ) : (
+        <Alert kind="info">Este navegador o dispositivo no tiene Face ID / huella disponible.</Alert>
+      )}
+      {msg && <Alert kind={msg.kind}>{msg.text}</Alert>}
     </Card>
   );
 }

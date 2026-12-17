@@ -13,6 +13,12 @@ const app = await buildApp({
   corsOrigin: config.API_CORS_ORIGIN,
   bcryptRounds: config.BCRYPT_ROUNDS,
   allowSignup: config.ALLOW_SIGNUP,
+  requireDynamicCode: config.DYNAMIC_CODE,
+  webauthn: {
+    rpID: config.WEBAUTHN_RP_ID,
+    rpName: 'Kustodia',
+    origins: config.WEBAUTHN_ORIGIN.split(',').map((s) => s.trim()).filter(Boolean),
+  },
   logger: { level: config.NODE_ENV === 'production' ? 'info' : 'debug', redact: ['req.headers.authorization'] },
 });
 

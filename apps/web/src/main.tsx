@@ -9,3 +9,8 @@ createRoot(document.getElementById('root')!).render(
     {window.location.pathname.startsWith('/plataforma') ? <PlatformApp /> : <App />}
   </StrictMode>
 );
+
+// App instalable (PWA): el service worker solo se registra en producción para no estorbar en desarrollo.
+if (import.meta.env.PROD && 'serviceWorker' in navigator) {
+  window.addEventListener('load', () => navigator.serviceWorker.register('/sw.js').catch(() => {}));
+}

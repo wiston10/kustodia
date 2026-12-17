@@ -12,6 +12,7 @@
   },
   "dependencies": {
     "@kustodia/shared": "*",
+    "@simplewebauthn/browser": "^13.3.0",
     "jsqr": "^1.4.0",
     "lucide-react": "^0.546.0",
     "qrcode": "^1.5.4",

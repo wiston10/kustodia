@@ -32,7 +32,8 @@ const NAV = [
 export function App() {
   const [info, setInfo] = useState<SessionInfo | null>(null);
   const [checking, setChecking] = useState(Boolean(session.token));
-  const [route, setRoute] = useState<Route>({ page: 'panel' });
+  // Acceso directo de la app instalada: /?escanear abre el escáner
+  const [route, setRoute] = useState<Route>(() => (location.search.includes('escanear') ? { page: 'escanear' } : { page: 'panel' }));
   const [online, setOnline] = useState(navigator.onLine);
   const [pending, setPending] = useState(queue.pending().length);
 

@@ -22,7 +22,7 @@ export function testClock(start = new Date('2026-12-16T15:00:00Z')) {
   };
 }
 
-export async function setupTestApp(clock = testClock()) {
+export async function setupTestApp(clock = testClock(), extra: { requireDynamicCode?: boolean } = {}) {
   if (!ADMIN_URL) throw new Error('Define TEST_DATABASE_URL para correr los tests de la API');
   const name = `kustodia_test_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
   const admin = new pg.Client({ connectionString: ADMIN_URL });
@@ -40,6 +40,7 @@ export async function setupTestApp(clock = testClock()) {
     bcryptRounds: 4,
     loginMaxAttempts: 3,
     clock,
+    requireDynamicCode: extra.requireDynamicCode ?? false,
   });
 
   async function teardown() {
@@ -51,7 +52,7 @@ export async function setupTestApp(clock = testClock()) {
     await a.end();
   }
 
-  type Method = 'GET' | 'POST' | 'PATCH';
+  type Method = 'GET' | 'POST' | 'PATCH' | 'DELETE';
   const call = async (method: Method, url: string, token?: string, payload?: unknown) => {
     const res = await app.inject({
       method,

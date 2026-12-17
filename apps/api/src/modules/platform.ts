@@ -3,10 +3,16 @@ import { z } from 'zod';
 import type { Db } from '../db/db';
 import { AppError } from '../lib/errors';
 import type { LoginThrottle } from '../lib/loginThrottle';
+import type { DynamicCodes } from '../lib/challenges';
 import { verifyPassword } from '../lib/password';
 import type { TokenClaims } from '../plugins/auth';
 
-const loginBody = z.object({ email: z.string().trim().toLowerCase().email(), password: z.string().min(1).max(200) });
+const loginBody = z.object({
+  email: z.string().trim().toLowerCase().email(),
+  password: z.string().min(1).max(200),
+  dynamicCodeId: z.string().max(100).optional(),
+  dynamicCode: z.string().max(10).optional(),
+});
 const orgPatch = z
   .object({
     plan: z.enum(['gratis', 'basico', 'pro', 'empresarial']),
@@ -16,12 +22,17 @@ const orgPatch = z
   .partial();
 
 /** Rutas del super admin: ve y gestiona todas las organizaciones. */
-export async function platformRoutes(app: FastifyInstance, opts: { db: Db; throttle: LoginThrottle }) {
+export async function platformRoutes(app: FastifyInstance, opts: { db: Db; throttle: LoginThrottle; dynamicCodes: DynamicCodes | null }) {
   const { db } = opts;
   const limit = { config: { rateLimit: { max: 10, timeWindow: '1 minute' } } };
 
   app.post('/platform/login', limit, async (req) => {
     const body = loginBody.parse(req.body);
+    if (opts.dynamicCodes && !opts.dynamicCodes.verify(body.dynamicCodeId, body.dynamicCode)) {
+      throw new AppError('BAD_REQUEST', 'La clave dinámica no coincide o ya venció. Copia la clave que se muestra ahora.', {
+        field: 'dynamicCode',
+      });
+    }
     const key = `platform:${body.email}`;
     const locked = opts.throttle.lockedSeconds(key);
     if (locked > 0) {
