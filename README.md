@@ -171,8 +171,8 @@ El super admin ve todas las organizaciones, cambia su plan y su límite de activ
 
 ```bash
 SUPERADMIN_EMAIL=tu@correo.com \
-SUPERADMIN_NAME="Tu nombre" \
-SUPERADMIN_PASSWORD='una-clave-de-12-o-mas' \
+SUPERADMIN_NAME=cuenta \
+SUPERADMIN_PASSWORD=contrasena \
 npm run superadmin
 ```
 

@@ -1,0 +1,16 @@
+# Ajustes para correr todo en tu equipo, sin Traefik. Se suma a docker-compose.yml:
+#   docker compose -f docker-compose.yml -f docker-compose.local.yml up -d --build
+# Web: http://localhost:3000   Postgres: localhost:5433
+services:
+  db:
+    # kustodia_internal es "internal" y Docker no publica puertos en esas redes; "local" sí lo permite.
+    networks: [kustodia_internal, local]
+
+  web:
+    ports:
+      - "127.0.0.1:3000:80"
+    networks: !override [kustodia_internal, local]
+    labels: !reset []
+
+networks:
+  local:
