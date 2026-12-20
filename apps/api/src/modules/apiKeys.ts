@@ -62,7 +62,7 @@ export async function apiKeyRoutes(app: FastifyInstance, { db, clock }: { db: Db
 
   app.post('/api-keys', manage, async (req, reply) => {
     const b = z.object({ name: z.string().trim().min(2).max(80), scope: z.enum(['lectura', 'operacion', 'gestion']) }).parse(req.body);
-    const n = (await db.pool.query('SELECT count(*)::int n FROM api_keys WHERE org_id = $1 AND revoked_at IS NULL', [req.user.orgId])).rows[0].n;
+    const n = (await db.pool.query('SELECT count(*) n FROM api_keys WHERE org_id = $1 AND revoked_at IS NULL', [req.user.orgId])).rows[0].n;
     if (n >= 20) throw new AppError('CONFLICT', 'Puedes tener hasta 20 llaves activas.');
     const key = KEY_PREFIX + randomBytes(32).toString('base64url');
     const { rows } = await db.pool.query(

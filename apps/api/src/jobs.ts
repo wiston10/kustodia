@@ -6,8 +6,8 @@ export interface Job {
   run(): Promise<unknown>;
 }
 
-// Número arbitrario y fijo: identifica el candado de tareas de Kustodia en Postgres.
-const LOCK_ID = 727_401;
+// Nombre fijo del candado de tareas de Kustodia en la base de datos.
+const LOCK_NAME = 'kustodia_tareas';
 
 /** Tareas periódicas (vencimiento de planes, avisos, webhooks). Con varias réplicas solo una las corre a la vez. */
 export function createJobs(db: Db, jobs: Job[], log: Pick<FastifyBaseLogger, 'error'>) {
@@ -17,8 +17,8 @@ export function createJobs(db: Db, jobs: Job[], log: Pick<FastifyBaseLogger, 'er
   async function runOnce() {
     const client = await db.pool.connect();
     try {
-      const locked = (await client.query('SELECT pg_try_advisory_lock($1) AS ok', [LOCK_ID])).rows[0].ok;
-      if (!locked) return;
+      const locked = (await client.query('SELECT GET_LOCK($1, 0) AS ok', [LOCK_NAME])).rows[0].ok;
+      if (String(locked) !== '1') return;
       try {
         for (const job of jobs) {
           try {
@@ -28,7 +28,7 @@ export function createJobs(db: Db, jobs: Job[], log: Pick<FastifyBaseLogger, 'er
           }
         }
       } finally {
-        await client.query('SELECT pg_advisory_unlock($1)', [LOCK_ID]);
+        await client.query('SELECT RELEASE_LOCK($1)', [LOCK_NAME]);
       }
     } finally {
       client.release();

@@ -1,5 +1,5 @@
 import type { FastifyInstance } from 'fastify';
-import type pg from 'pg';
+import type { Client } from '../db/db';
 import { z } from 'zod';
 import { normalizeCode, resolvePortal, type LoanRequest, type RequestKind, type RequestSource } from '@kustodia/shared';
 import type { Db } from '../db/db';
@@ -74,11 +74,11 @@ export async function createRequest(db: Db, clock: Clock, n: NewRequest): Promis
  * Exige un visto bueno vigente para entregar un activo de una categoría con aprobación.
  * Quien administra no lo necesita: es quien aprueba. Devuelve la solicitud para marcarla como entregada.
  */
-export async function approvedRequest(c: pg.PoolClient, ctx: Ctx, asset: { id: string; requires_approval: boolean | null }, borrowerId: string, at: Date) {
+export async function approvedRequest(c: Client, ctx: Ctx, asset: { id: string; requires_approval: boolean | null }, borrowerId: string, at: Date) {
   const found = (
     await c.query(
       `SELECT id, ends_at FROM requests WHERE asset_id = $1 AND borrower_id = $2 AND kind = 'prestamo' AND status = 'aprobada'
-          AND starts_at <= $3::timestamptz + interval '1 hour' AND ends_at > $3 ORDER BY decided_at DESC LIMIT 1 FOR UPDATE`,
+          AND starts_at <= $3 + INTERVAL 1 HOUR AND ends_at > $3 ORDER BY decided_at DESC LIMIT 1 FOR UPDATE`,
       [asset.id, borrowerId, at]
     )
   ).rows[0] as { id: string; ends_at: Date } | undefined;
@@ -92,13 +92,13 @@ const byId = async (db: Db, id: string) => toRequest((await db.pool.query(`${REQ
 
 /** Responder solicitudes, sea una persona o la regla automática del portal. */
 export function createDecisions(db: Db, clock: Clock, notifier: Notifier) {
-  const load = async (c: pg.PoolClient, orgId: string, id: string) => {
+  const load = async (c: Client, orgId: string, id: string) => {
     const r = (await c.query('SELECT * FROM requests WHERE id = $1 AND org_id = $2 FOR UPDATE', [id, orgId])).rows[0];
     if (!r) throw new AppError('NOT_FOUND', 'Solicitud no encontrada.');
     if (r.status !== 'pendiente') throw new AppError('CONFLICT', 'Esta solicitud ya fue respondida.');
     return r;
   };
-  const close = (c: pg.PoolClient, id: string, status: string, ctx: Ctx, note: string | null) =>
+  const close = (c: Client, id: string, status: string, ctx: Ctx, note: string | null) =>
     c.query('UPDATE requests SET status = $2, decided_by = $3, decided_at = $4, decision_note = $5 WHERE id = $1', [id, status, ctx.userId, clock.now(), note]);
 
   async function approve(ctx: Ctx, id: string, note: string | null): Promise<LoanRequest> {
@@ -149,7 +149,7 @@ export async function requestRoutes(app: FastifyInstance, { db, clock, decisions
   app.get('/requests', { preHandler: app.requireAuth(ROLES.operate) }, async (req) => {
     const q = paging.extend({ status: z.enum(['pendiente', 'todas']).default('pendiente') }).parse(req.query);
     const where = `r.org_id = $1 ${q.status === 'pendiente' ? "AND r.status = 'pendiente'" : ''}`;
-    const total = (await db.pool.query(`SELECT count(*)::int n FROM requests r WHERE ${where}`, [req.user.orgId])).rows[0].n;
+    const total = (await db.pool.query(`SELECT count(*) n FROM requests r WHERE ${where}`, [req.user.orgId])).rows[0].n;
     const { rows } = await db.pool.query(
       `${REQUEST_SELECT} WHERE ${where} ORDER BY r.created_at ${q.status === 'pendiente' ? 'ASC' : 'DESC'} LIMIT $2 OFFSET $3`,
       [req.user.orgId, q.pageSize, (q.page - 1) * q.pageSize]
@@ -158,7 +158,7 @@ export async function requestRoutes(app: FastifyInstance, { db, clock, decisions
   });
 
   app.get('/requests/pending-count', { preHandler: app.requireAuth(ROLES.operate) }, async (req) => {
-    const { rows } = await db.pool.query(`SELECT count(*)::int AS pending FROM requests WHERE org_id = $1 AND status = 'pendiente'`, [req.user.orgId]);
+    const { rows } = await db.pool.query(`SELECT count(*) AS pending FROM requests WHERE org_id = $1 AND status = 'pendiente'`, [req.user.orgId]);
     return rows[0];
   });
 

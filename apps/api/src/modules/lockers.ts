@@ -55,7 +55,7 @@ export async function lockerRoutes(app: FastifyInstance, { db, lockers, allowPri
     const { rows } = await db.pool.query(
       `SELECT l.*, s.name AS site_name, d.id AS door_id, d.number, d.asset_id, a.name AS asset_name, a.code AS asset_code, a.status FROM lockers l
          JOIN sites s ON s.id = l.site_id LEFT JOIN locker_doors d ON d.locker_id = l.id LEFT JOIN assets a ON a.id = d.asset_id
-        WHERE l.org_id = $1 AND ($2::uuid IS NULL OR l.id = $2) ORDER BY l.name, d.number`,
+        WHERE l.org_id = $1 AND ($2 IS NULL OR l.id = $2) ORDER BY l.name, d.number`,
       [orgId, id ?? null]
     );
     const by = new Map<string, Locker>();
@@ -80,7 +80,8 @@ export async function lockerRoutes(app: FastifyInstance, { db, lockers, allowPri
     try {
       const id = await db.tx(async (c) => {
         const l = (await c.query('INSERT INTO lockers (org_id, site_id, name, driver, url, secret) VALUES ($1,$2,$3,$4,$5,$6) RETURNING id', [req.user.orgId, siteId, b.name, b.driver, b.driver === 'http' ? b.url : null, secret])).rows[0];
-        await c.query('INSERT INTO locker_doors (locker_id, number) SELECT $1, g FROM generate_series(1, $2::int) g', [l.id, b.doors]);
+        const numbers = Array.from({ length: b.doors }, (_, i) => i + 1);
+        await c.query(`INSERT INTO locker_doors (locker_id, number) VALUES ${numbers.map((n) => `($1, ${n})`).join(', ')}`, [l.id]);
         return l.id as string;
       });
       reply.code(201);

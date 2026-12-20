@@ -1,13 +1,13 @@
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import pg from 'pg';
+import mysql from 'mysql2/promise';
 import { buildApp, type AppDeps } from '../src/app';
-import { createDb } from '../src/db/db';
+import { createDb, createPool } from '../src/db/db';
 import { migrate } from '../src/db/migrate';
 
 /**
- * Cada archivo de tests crea una base de datos nueva en el Postgres de pruebas, aplica las
- * migraciones reales y la borra al terminar. Requiere TEST_DATABASE_URL (usuario con CREATEDB).
+ * Cada archivo de tests crea una base de datos nueva en el MySQL / MariaDB de pruebas, aplica las
+ * migraciones reales y la borra al terminar. Requiere TEST_DATABASE_URL (usuario que pueda crear bases).
  */
 const ADMIN_URL = process.env.TEST_DATABASE_URL;
 const MIGRATIONS = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../../db/migrations');
@@ -25,15 +25,14 @@ export function testClock(start = new Date('2026-12-16T15:00:00Z')) {
 export async function setupTestApp(clock = testClock(), extra: Partial<Omit<AppDeps, 'db' | 'clock'>> = {}) {
   if (!ADMIN_URL) throw new Error('Define TEST_DATABASE_URL para correr los tests de la API');
   const name = `kustodia_test_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
-  const admin = new pg.Client({ connectionString: ADMIN_URL });
-  await admin.connect();
-  await admin.query(`CREATE DATABASE ${name}`);
+  const admin = await mysql.createConnection({ uri: ADMIN_URL });
+  await admin.query(`CREATE DATABASE ${name} CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci`);
   await admin.end();
 
   const url = new URL(ADMIN_URL);
   url.pathname = `/${name}`;
   await migrate(url.toString(), MIGRATIONS, () => {});
-  const pool = new pg.Pool({ connectionString: url.toString(), max: 10 });
+  const pool = createPool(url.toString(), 10);
   const app = await buildApp({
     db: createDb(pool),
     jwtSecret: 'secreto-de-pruebas-solo-para-tests-0123456789',
@@ -47,9 +46,8 @@ export async function setupTestApp(clock = testClock(), extra: Partial<Omit<AppD
   async function teardown() {
     await app.close();
     await pool.end();
-    const a = new pg.Client({ connectionString: ADMIN_URL });
-    await a.connect();
-    await a.query(`DROP DATABASE IF EXISTS ${name} WITH (FORCE)`);
+    const a = await mysql.createConnection({ uri: ADMIN_URL });
+    await a.query(`DROP DATABASE IF EXISTS ${name}`);
     await a.end();
   }
 

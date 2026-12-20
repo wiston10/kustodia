@@ -105,10 +105,15 @@ describe('habeas data', () => {
     expect((await t.call('POST', `/borrowers/${ana}/anonymize`, owner)).status).toBe(200);
     await expect(t.pool.query(`UPDATE audit_log SET data = '{}'`)).rejects.toThrow(/auditoría/);
 
-    const { rows: tables } = await t.pool.query(`SELECT tablename FROM pg_tables WHERE schemaname = 'public'`);
-    for (const { tablename } of tables) {
-      const found = await t.pool.query(`SELECT x::text FROM "${tablename}" x WHERE x::text ILIKE '%Ana P%' OR x::text LIKE '%1098%' OR x::text ILIKE '%ana@demo%' OR x::text LIKE '%Marta%'`);
-      expect(found.rows, tablename).toEqual([]);
+    // Cada fila de cada tabla, con todas sus columnas unidas en un texto
+    const { rows: cols } = await t.pool.query(
+      `SELECT table_name AS t, GROUP_CONCAT(CONCAT('CAST("', column_name, '" AS CHAR)') SEPARATOR ', ') AS c
+         FROM information_schema.columns WHERE table_schema = DATABASE() GROUP BY table_name`
+    );
+    for (const { t: table, c } of cols) {
+      const row = `CONCAT_WS('|', ${c})`;
+      const found = await t.pool.query(`SELECT ${row} AS x FROM "${table}" WHERE ${row} LIKE '%Ana P%' OR ${row} LIKE '%1098%' OR ${row} LIKE '%ana@demo%' OR ${row} LIKE '%Marta%'`);
+      expect(found.rows, table).toEqual([]);
     }
     expect((await t.call('GET', '/loans?status=closed', owner)).body.items[0].borrowerName).toBe('Persona anonimizada');
     expect((await t.call('GET', '/portal/me', portal)).status).toBe(401);

@@ -30,7 +30,7 @@ export async function recordPosition(c: Queryable, p: { orgId: string; assetId: 
   const a = (
     await c.query(
       `SELECT a.outside_since, (SELECT max(at) FROM positions WHERE asset_id = a.id) AS last,
-              l.id AS loan_id, l.borrower_id FROM assets a LEFT JOIN loans l ON l.asset_id = a.id AND l.returned_at IS NULL WHERE a.id = $1 FOR UPDATE OF a`,
+              l.id AS loan_id, l.borrower_id FROM assets a LEFT JOIN loans l ON l.asset_id = a.id AND l.returned_at IS NULL WHERE a.id = $1 FOR UPDATE`,
       [p.assetId]
     )
   ).rows[0];
@@ -52,7 +52,7 @@ export async function recordPosition(c: Queryable, p: { orgId: string; assetId: 
 /** Borra las posiciones viejas: saber dónde estuvo alguien hace meses no le sirve a nadie. */
 export async function purgePositions(q: Queryable, now: Date) {
   await q.query(
-    `DELETE FROM positions p USING organizations o WHERE o.id = p.org_id AND p.at < $1::timestamptz - make_interval(days => coalesce((o.location->>'retentionDays')::int, 30))`,
+    `DELETE p FROM positions p JOIN organizations o ON o.id = p.org_id WHERE p.at < $1 - INTERVAL (coalesce(CAST((JSON_VALUE(o.location, '$.retentionDays')) AS SIGNED), 30)) DAY`,
     [now]
   );
 }
@@ -69,14 +69,15 @@ export async function locationRoutes(app: FastifyInstance, { db, clock, notifier
   app.get('/location/settings', read, async (req) => resolveLocation((await db.pool.query('SELECT location FROM organizations WHERE id = $1', [req.user.orgId])).rows[0].location));
   app.patch('/location/settings', manage, async (req) => {
     const patch = z.object({ captureOnLoan: z.boolean(), alertEmail: z.boolean(), retentionDays: z.number().int().min(1).max(365) }).partial().parse(req.body);
-    return resolveLocation((await db.pool.query('UPDATE organizations SET location = location || $2 WHERE id = $1 RETURNING location', [req.user.orgId, patch])).rows[0].location);
+    return resolveLocation((await db.pool.query('UPDATE organizations SET location = JSON_MERGE_PATCH(location, $2) WHERE id = $1 RETURNING location', [req.user.orgId, patch])).rows[0].location);
   });
 
   /** Última posición de cada activo. */
   app.get('/location/assets', read, async (req): Promise<{ items: AssetPosition[] }> => {
     const { rows } = await db.pool.query(
       `SELECT a.id, a.name, a.code, a.outside_since, p.*, b.full_name AS holder FROM assets a
-         JOIN LATERAL (SELECT lat, lng, accuracy_m, source, at FROM positions WHERE asset_id = a.id ORDER BY at DESC, id DESC LIMIT 1) p ON TRUE
+         JOIN (SELECT asset_id, lat, lng, accuracy_m, source, at, ROW_NUMBER() OVER (PARTITION BY asset_id ORDER BY at DESC, id DESC) rn
+                 FROM positions WHERE org_id = $1) p ON p.asset_id = a.id AND p.rn = 1
          LEFT JOIN loans l ON l.asset_id = a.id AND l.returned_at IS NULL LEFT JOIN borrowers b ON b.id = l.borrower_id
         WHERE a.org_id = $1 AND a.status <> 'baja' ORDER BY (a.outside_since IS NULL), p.at DESC LIMIT 500`,
       [req.user.orgId]
@@ -165,7 +166,7 @@ export async function locationRoutes(app: FastifyInstance, { db, clock, notifier
     const now = clock.now();
     const at = b.at ? new Date(b.at) : now;
     if (at.getTime() > now.getTime() + 300_000 || now.getTime() - at.getTime() > MAX_AGE_MS) throw new AppError('BAD_REQUEST', 'La fecha está en el futuro o tiene más de 7 días.');
-    await db.pool.query('UPDATE trackers SET last_seen_at = greatest(last_seen_at, $2), battery = coalesce($3, battery) WHERE id = $1', [t.id, at, b.battery == null ? null : Math.round(b.battery)]);
+    await db.pool.query('UPDATE trackers SET last_seen_at = greatest(coalesce(last_seen_at, $2), $2), battery = coalesce($3, battery) WHERE id = $1', [t.id, at, b.battery == null ? null : Math.round(b.battery)]);
     await save({ orgId: t.org_id, assetId: t.asset_id, source: 'rastreador', point: b, at: at > now ? now : at });
     return { ok: true };
   });

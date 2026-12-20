@@ -216,7 +216,7 @@ npm run build       # Compila la API y la web
 ```
 
 Los tests de la API crean y borran su propia base de datos. Necesitan `TEST_DATABASE_URL` en el `.env`, con un
-usuario que pueda crear bases, por ejemplo `postgres://kustodia:CLAVE@localhost:5433/postgres`.
+usuario que pueda crear bases, por ejemplo `postgres://kustodia:cambiarCLAVE@localhost:5433/postgres`.
 
 La CI de GitHub (`.github/workflows/ci.yml`) corre en cada push y en cada pull request: levanta Postgres, instala, revisa
 tipos, ejecuta las pruebas, compila la API y la web, busca claves filtradas con gitleaks y construye las imágenes Docker.
@@ -246,7 +246,7 @@ tipos, ejecuta las pruebas, compila la API y la web, busca claves filtradas con 
 
 1. Crea una instancia **PostgreSQL 16** en RDS.
 2. Anota el endpoint, el usuario y la clave. Tu `DATABASE_URL` será
-   `postgres://USUARIO:CLAVE@ENDPOINT:5432/kustodia`.
+   `postgres://USUARIO:Ccambiarclave@ENDPOINT:5432/kustodia`.
 3. Permite el acceso desde App Runner en el grupo de seguridad (o usa un conector VPC).
 
 ### 2. API en AWS App Runner

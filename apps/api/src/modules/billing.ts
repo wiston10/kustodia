@@ -1,6 +1,6 @@
 import { randomBytes } from 'node:crypto';
 import type { FastifyInstance } from 'fastify';
-import type pg from 'pg';
+import type { Client } from '../db/db';
 import { z } from 'zod';
 import {
   addMonths, PAID_PLANS, PLAN_ASSET_LIMITS, PLAN_LABEL, planOffers, TRIAL_DAYS,
@@ -77,7 +77,7 @@ export function createBillingService(db: Db, clock: Clock, cfg: BillingConfig) {
   }
 
   /** Marca un pago como aprobado y extiende el plan. Repetirlo (webhook + regreso del navegador) no suma dos veces. */
-  async function approve(c: pg.PoolClient, reference: string, providerId: string | null) {
+  async function approve(c: Client, reference: string, providerId: string | null) {
     const orgId = (await c.query('SELECT org_id FROM payments WHERE reference = $1', [reference])).rows[0]?.org_id;
     if (!orgId) return;
     const org = await lockOrg(c, orgId);
@@ -123,7 +123,7 @@ export function createBillingService(db: Db, clock: Clock, cfg: BillingConfig) {
         await c.query(
           `UPDATE organizations SET stripe_subscription_id = NULL,
                   billing_status = CASE WHEN billing_provider = 'stripe' THEN 'cancelada' ELSE billing_status END,
-                  plan_until = CASE WHEN billing_provider = 'stripe' THEN least(plan_until, $2) ELSE plan_until END
+                  plan_until = CASE WHEN billing_provider = 'stripe' THEN least(coalesce(plan_until, $2), $2) ELSE plan_until END
             WHERE id = $1`,
           [orgId, clock.now()]
         );
@@ -139,8 +139,8 @@ export function createBillingService(db: Db, clock: Clock, cfg: BillingConfig) {
     const amount = Math.round(amountCents / 100);
     if (amount <= 0) return;
     await db.pool.query(
-      `INSERT INTO payments (org_id, provider, reference, plan, amount_cop, status, provider_id, paid_at)
-       VALUES ($1,'stripe',$2,$3,$4,'aprobado',$2,$5) ON CONFLICT (reference) DO NOTHING`,
+      `INSERT IGNORE INTO payments (org_id, provider, reference, plan, amount_cop, status, provider_id, paid_at)
+       VALUES ($1,'stripe',$2,$3,$4,'aprobado',$2,$5)`,
       [orgId, invoiceId, plan, amount, clock.now()]
     );
   }

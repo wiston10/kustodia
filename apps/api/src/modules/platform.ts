@@ -66,9 +66,9 @@ export async function platformRoutes(app: FastifyInstance, opts: { db: Db; throt
   app.get('/platform/organizations', { preHandler: app.requirePlatform() }, async () => {
     const { rows } = await db.pool.query(`
       SELECT o.*,
-        (SELECT count(*) FROM users u WHERE u.org_id = o.id)::int AS users,
-        (SELECT count(*) FROM assets a WHERE a.org_id = o.id)::int AS assets,
-        (SELECT count(*) FROM loans l WHERE l.org_id = o.id AND l.returned_at IS NULL)::int AS open_loans,
+        CAST((SELECT count(*) FROM users u WHERE u.org_id = o.id) AS SIGNED) AS users,
+        CAST((SELECT count(*) FROM assets a WHERE a.org_id = o.id) AS SIGNED) AS assets,
+        CAST((SELECT count(*) FROM loans l WHERE l.org_id = o.id AND l.returned_at IS NULL) AS SIGNED) AS open_loans,
         (SELECT min(email) FROM users u WHERE u.org_id = o.id AND u.role = 'owner') AS owner_email
       FROM organizations o ORDER BY o.created_at DESC`);
     return rows.map(toPlatformOrg);
@@ -84,11 +84,11 @@ export async function platformRoutes(app: FastifyInstance, opts: { db: Db; throt
       `UPDATE organizations SET
          plan = COALESCE($2, plan),
          -- Un plan puesto a mano no vence; si la organización tiene suscripción, la próxima renovación lo actualiza.
-         plan_until = CASE WHEN $2::text IS NULL THEN plan_until END,
-         billing_status = CASE WHEN $2::text IS NULL THEN billing_status ELSE 'ninguna' END,
-         billing_provider = CASE WHEN $2::text IS NULL THEN billing_provider END,
+         plan_until = CASE WHEN $2 IS NULL THEN plan_until END,
+         billing_status = CASE WHEN $2 IS NULL THEN billing_status ELSE 'ninguna' END,
+         billing_provider = CASE WHEN $2 IS NULL THEN billing_provider END,
          asset_limit = COALESCE($3, asset_limit), is_active = COALESCE($4, is_active),
-         custom_domain = CASE WHEN $5::text IS NULL THEN custom_domain ELSE NULLIF($5, '') END
+         custom_domain = CASE WHEN $5 IS NULL THEN custom_domain ELSE NULLIF($5, '') END
        WHERE id = $1 RETURNING *, 0 AS users, 0 AS assets, 0 AS open_loans, NULL AS owner_email`,
       [id, body.plan ?? null, body.assetLimit ?? null, body.isActive ?? null, body.customDomain ?? null]
     );

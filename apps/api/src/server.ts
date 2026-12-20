@@ -1,12 +1,11 @@
-import pg from 'pg';
 import { buildApp } from './app';
 import { billingConfig, loadConfig, messengerConfig } from './config/env';
-import { createDb } from './db/db';
+import { createDb, createPool } from './db/db';
 import { createClaudeEngine } from './lib/assistant';
 import { createMessenger } from './lib/messenger';
 
 const config = loadConfig();
-const pool = new pg.Pool({ connectionString: config.DATABASE_URL, max: 15 });
+const pool = createPool(config.DATABASE_URL, 15);
 
 const app = await buildApp({
   db: createDb(pool),

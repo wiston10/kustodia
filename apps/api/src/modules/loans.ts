@@ -1,5 +1,5 @@
 import type { FastifyInstance } from 'fastify';
-import type pg from 'pg';
+import type { Queryable } from '../db/db';
 import { z } from 'zod';
 import { DAMAGE_LABEL, DAMAGE_TYPES, lateBlockDays, normalizeCode, resolvePolicy, type DamageType, type Loan, type Sanction, type SyncResult } from '@kustodia/shared';
 import type { Db } from '../db/db';
@@ -66,7 +66,7 @@ export function createLoanService(db: Db, clock: Clock) {
     return { at: at > now ? now : at, offline: true };
   }
 
-  async function loanById(q: pg.PoolClient | pg.Pool, id: string, withPhotos = false): Promise<Loan> {
+  async function loanById(q: Queryable, id: string, withPhotos = false): Promise<Loan> {
     const sql = withPhotos
       ? LOAN_SELECT.replace('l.recorded_offline,', 'l.recorded_offline, l.photos_out, l.photos_in, l.signature_out, l.person_photo,')
       : LOAN_SELECT;
@@ -89,7 +89,7 @@ export function createLoanService(db: Db, clock: Clock) {
           await c.query(
             `SELECT a.*, c.default_loan_hours, c.requires_photos, c.requires_signature, c.requires_person_photo, c.requires_approval FROM assets a
                LEFT JOIN asset_categories c ON c.id = a.category_id
-              WHERE a.org_id = $1 AND a.code = $2 FOR UPDATE OF a`,
+              WHERE a.org_id = $1 AND a.code = $2 FOR UPDATE`,
             [ctx.orgId, normalizeCode(input.assetCode)]
           )
         ).rows[0];
@@ -117,17 +117,17 @@ export function createLoanService(db: Db, clock: Clock) {
 
         const block = (
           await c.query(
-            `SELECT max(coalesce(ends_at, 'infinity'::timestamptz)) AS until, string_agg(reason, '; ') AS reasons FROM sanctions
+            `SELECT max(coalesce(ends_at, '9999-12-31 23:59:59')) AS until, GROUP_CONCAT(reason SEPARATOR '; ') AS reasons FROM sanctions
               WHERE borrower_id = $1 AND kind = 'bloqueo' AND lifted_at IS NULL AND starts_at <= $2 AND (ends_at IS NULL OR ends_at > $2)`,
             [borrower.id, at]
           )
         ).rows[0];
         if (block.until) {
-          const until = block.until === Infinity ? 'indefinido' : new Date(block.until).toISOString();
+          const until = new Date(block.until).getUTCFullYear() === 9999 ? 'indefinido' : new Date(block.until).toISOString();
           throw new AppError('BORROWER_BLOCKED', `${borrower.full_name} está bloqueado (${block.reasons}).`, { blockedUntil: until });
         }
 
-        const open = (await c.query('SELECT count(*)::int n FROM loans WHERE borrower_id = $1 AND returned_at IS NULL', [borrower.id])).rows[0].n;
+        const open = (await c.query('SELECT count(*) n FROM loans WHERE borrower_id = $1 AND returned_at IS NULL', [borrower.id])).rows[0].n;
         if (open >= policy.maxOpenLoansPerBorrower) {
           throw new AppError('LOAN_LIMIT', `${borrower.full_name} ya tiene ${open} préstamo(s) abiertos (máximo ${policy.maxOpenLoansPerBorrower}).`);
         }
@@ -176,7 +176,7 @@ export function createLoanService(db: Db, clock: Clock) {
           )
         ).rows[0];
         if (approval) await c.query(`UPDATE requests SET status = 'usada', loan_id = $2 WHERE id = $1`, [approval.id, loan.id]);
-        await c.query(`UPDATE assets SET status = 'prestado', condition = $2, updated_at = now() WHERE id = $1`, [asset.id, condition]);
+        await c.query(`UPDATE assets SET status = 'prestado', "condition" = $2, updated_at = now(3) WHERE id = $1`, [asset.id, condition]);
         await addEvent(c, {
           orgId: ctx.orgId,
           assetId: asset.id,
@@ -243,7 +243,7 @@ export function createLoanService(db: Db, clock: Clock) {
           : await c.query('SELECT s.id, s.name FROM users u JOIN sites s ON s.id = u.site_id AND s.is_active WHERE u.id = $1', [ctx.userId])
       ).rows[0];
       const movedTo = site && site.id !== asset.site_id ? (site.name as string) : null;
-      await c.query(`UPDATE assets SET status = $2, condition = $3, site_id = $4, updated_at = now() WHERE id = $1`, [
+      await c.query(`UPDATE assets SET status = $2, "condition" = $3, site_id = $4, updated_at = now(3) WHERE id = $1`, [
         asset.id,
         sentToMaintenance ? 'mantenimiento' : 'disponible',
         condition,
@@ -345,7 +345,7 @@ export async function loanRoutes(app: FastifyInstance, { db, loans, clock }: { d
     const params: unknown[] = [req.user.orgId];
     if (q.status === 'overdue') params.push(clock.now());
     const w = where.join(' AND ');
-    const total = (await db.pool.query(`SELECT count(*)::int n FROM loans l WHERE ${w}`, params)).rows[0].n;
+    const total = (await db.pool.query(`SELECT count(*) n FROM loans l WHERE ${w}`, params)).rows[0].n;
     params.push(q.pageSize, (q.page - 1) * q.pageSize);
     const order = q.status === 'closed' || q.status === 'all' ? 'l.checked_out_at DESC' : 'l.due_at ASC';
     const { rows } = await db.pool.query(`${LOAN_SELECT} WHERE ${w} ORDER BY ${order} LIMIT $${params.length - 1} OFFSET $${params.length}`, params);

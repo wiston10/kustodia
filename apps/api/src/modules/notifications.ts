@@ -39,8 +39,8 @@ export function createNotifier(db: Db, clock: Clock, messenger: Messenger, appUr
   const enqueue = async (n: Notice) =>
     (
       await db.pool.query(
-        `INSERT INTO notifications (org_id, loan_id, borrower_id, kind, channel, recipient, subject, body, params, next_at, created_at, dedupe_key)
-         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$10,$11) ON CONFLICT (dedupe_key) DO NOTHING RETURNING id`,
+        `INSERT IGNORE INTO notifications (org_id, loan_id, borrower_id, kind, channel, recipient, subject, body, params, next_at, created_at, dedupe_key)
+         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$10,$11) RETURNING id`,
         [n.orgId, n.loanId ?? null, n.borrowerId ?? null, n.kind, n.channel, n.recipient, n.subject, n.body, n.params ?? [], clock.now(), n.key]
       )
     ).rows[0]?.id as string | undefined;
@@ -56,7 +56,7 @@ export function createNotifier(db: Db, clock: Clock, messenger: Messenger, appUr
          JOIN assets a ON a.id = l.asset_id
          JOIN borrowers b ON b.id = l.borrower_id
         WHERE l.returned_at IS NULL AND l.due_at < $1
-          AND ((o.notify->>'email')::boolean OR (o.notify->>'whatsapp')::boolean)`,
+          AND ((JSON_VALUE(o.notify, '$.email') = 'true') OR (JSON_VALUE(o.notify, '$.whatsapp') = 'true'))`,
       [new Date(now.getTime() + 7 * DAY_MS)]
     );
     for (const r of rows) {
@@ -126,7 +126,7 @@ export function createNotifier(db: Db, clock: Clock, messenger: Messenger, appUr
     );
     const { rows } = await db.pool.query(
       `SELECT n.*, o.name AS org_name FROM notifications n JOIN organizations o ON o.id = n.org_id
-        WHERE n.status = 'pendiente' AND n.next_at <= $1 AND ($2::bigint IS NULL OR n.id = $2) ORDER BY n.id LIMIT 200`,
+        WHERE n.status = 'pendiente' AND n.next_at <= $1 AND ($2 IS NULL OR n.id = $2) ORDER BY n.id LIMIT 200`,
       [clock.now(), onlyId ?? null]
     );
     for (const n of rows) {
@@ -173,7 +173,7 @@ export function createNotifier(db: Db, clock: Clock, messenger: Messenger, appUr
     async zoneExit(assetId: string, at: Date) {
       const { rows } = await db.pool.query(
         `SELECT a.org_id, a.name, a.code, o.timezone, u.id AS user_id, u.email, u.name AS user_name, b.full_name AS holder FROM assets a
-           JOIN organizations o ON o.id = a.org_id AND coalesce((o.location->>'alertEmail')::boolean, true)
+           JOIN organizations o ON o.id = a.org_id AND coalesce((JSON_VALUE(o.location, '$.alertEmail') = 'true'), true)
            JOIN users u ON u.org_id = o.id AND u.role IN ('owner','admin') AND u.is_active
            LEFT JOIN loans l ON l.asset_id = a.id AND l.returned_at IS NULL LEFT JOIN borrowers b ON b.id = l.borrower_id WHERE a.id = $1`,
         [assetId]

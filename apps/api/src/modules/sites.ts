@@ -28,7 +28,7 @@ export async function resolveSite(q: Queryable, ctx: Ctx, siteId?: string | null
 
 const TRANSFER_SELECT = `
   SELECT t.*, f.name AS from_name, d.name AS to_name, u.name AS created_by_name,
-         (SELECT json_agg(json_build_object('assetId', a.id, 'code', a.code, 'name', a.name, 'receivedAt', i.received_at) ORDER BY a.code)
+         (SELECT JSON_ARRAYAGG(JSON_OBJECT('assetId', a.id, 'code', a.code, 'name', a.name, 'receivedAt', DATE_FORMAT(i.received_at, '%Y-%m-%dT%H:%i:%s.%fZ')) ORDER BY a.code)
             FROM transfer_items i JOIN assets a ON a.id = i.asset_id WHERE i.transfer_id = t.id) AS items
     FROM transfers t JOIN sites f ON f.id = t.from_site_id JOIN sites d ON d.id = t.to_site_id
     LEFT JOIN users u ON u.id = t.created_by`;
@@ -38,7 +38,7 @@ export async function siteRoutes(app: FastifyInstance, { db, clock }: { db: Db; 
 
   app.get('/sites', { preHandler: app.requireAuth(ROLES.read) }, async (req) => {
     const { rows } = await db.pool.query(
-      `SELECT s.*, (SELECT count(*)::int FROM assets a WHERE a.site_id = s.id AND a.status <> 'baja') AS assets
+      `SELECT s.*, (SELECT count(*) FROM assets a WHERE a.site_id = s.id AND a.status <> 'baja') AS assets
          FROM sites s WHERE s.org_id = $1 ORDER BY s.is_active DESC, s.created_at, s.name`,
       [req.user.orgId]
     );
@@ -95,7 +95,7 @@ export async function siteRoutes(app: FastifyInstance, { db, clock }: { db: Db; 
   app.get('/transfers', { preHandler: app.requireAuth(ROLES.read) }, async (req) => {
     const { status } = z.object({ status: z.enum(['en_transito', 'recibido', 'cancelado']).optional() }).parse(req.query);
     const { rows } = await db.pool.query(
-      `${TRANSFER_SELECT} WHERE t.org_id = $1 AND ($2::text IS NULL OR t.status = $2) ORDER BY (t.status = 'en_transito') DESC, t.created_at DESC LIMIT 200`,
+      `${TRANSFER_SELECT} WHERE t.org_id = $1 AND ($2 IS NULL OR t.status = $2) ORDER BY (t.status = 'en_transito') DESC, t.created_at DESC LIMIT 200`,
       [req.user.orgId, status ?? null]
     );
     return { items: rows.map(toTransfer) };
@@ -126,7 +126,7 @@ export async function siteRoutes(app: FastifyInstance, { db, clock }: { db: Db; 
       ).rows[0].id;
       for (const a of assets) {
         await c.query('INSERT INTO transfer_items (transfer_id, asset_id) VALUES ($1,$2)', [id, a.id]);
-        await c.query(`UPDATE assets SET status = 'traslado', updated_at = now() WHERE id = $1`, [a.id]);
+        await c.query(`UPDATE assets SET status = 'traslado', updated_at = now(3) WHERE id = $1`, [a.id]);
         await addEvent(c, { orgId: ctx.orgId, assetId: a.id, type: 'TRASLADO_SALIDA', actorId: ctx.userId, at, data: { destino: to.name } });
       }
       return one(c, id);
@@ -139,14 +139,14 @@ export async function siteRoutes(app: FastifyInstance, { db, clock }: { db: Db; 
     const t = (
       await c.query(
         `SELECT t.*, f.name AS from_name, d.name AS to_name FROM transfers t JOIN sites f ON f.id = t.from_site_id JOIN sites d ON d.id = t.to_site_id
-          WHERE t.id = $1 AND t.org_id = $2 FOR UPDATE OF t`,
+          WHERE t.id = $1 AND t.org_id = $2 FOR UPDATE`,
         [id, orgId]
       )
     ).rows[0];
     if (!t) throw new AppError('NOT_FOUND', 'Traslado no encontrado.');
     if (t.status !== 'en_transito') throw new AppError('CONFLICT', 'El traslado ya está cerrado.');
     const items = (
-      await c.query('SELECT a.id, a.code FROM transfer_items i JOIN assets a ON a.id = i.asset_id WHERE i.transfer_id = $1 AND i.received_at IS NULL FOR UPDATE OF a', [id])
+      await c.query('SELECT a.id, a.code FROM transfer_items i JOIN assets a ON a.id = i.asset_id WHERE i.transfer_id = $1 AND i.received_at IS NULL FOR UPDATE', [id])
     ).rows as Array<{ id: string; code: string }>;
     return { t, items };
   };
@@ -165,7 +165,7 @@ export async function siteRoutes(app: FastifyInstance, { db, clock }: { db: Db; 
       const at = clock.now();
       for (const a of arrived) {
         await c.query('UPDATE transfer_items SET received_at = $3 WHERE transfer_id = $1 AND asset_id = $2', [id, a.id, at]);
-        await c.query(`UPDATE assets SET status = 'disponible', site_id = $2, updated_at = now() WHERE id = $1`, [a.id, t.to_site_id]);
+        await c.query(`UPDATE assets SET status = 'disponible', site_id = $2, updated_at = now(3) WHERE id = $1`, [a.id, t.to_site_id]);
         await addEvent(c, { orgId: ctx.orgId, assetId: a.id, type: 'TRASLADO_LLEGADA', actorId: ctx.userId, at, data: { sede: t.to_name } });
       }
       if (arrived.length === items.length) {
@@ -183,7 +183,7 @@ export async function siteRoutes(app: FastifyInstance, { db, clock }: { db: Db; 
       const { t, items } = await pending(c, id, ctx.orgId);
       const at = clock.now();
       for (const a of items) {
-        await c.query(`UPDATE assets SET status = 'disponible', updated_at = now() WHERE id = $1`, [a.id]);
+        await c.query(`UPDATE assets SET status = 'disponible', updated_at = now(3) WHERE id = $1`, [a.id]);
         await addEvent(c, { orgId: ctx.orgId, assetId: a.id, type: 'TRASLADO_LLEGADA', actorId: ctx.userId, at, data: { sede: t.from_name, motivo: 'Traslado cancelado' } });
       }
       await c.query(`UPDATE transfers SET status = 'cancelado', closed_by = $2, closed_at = $3 WHERE id = $1`, [id, ctx.userId, at]);

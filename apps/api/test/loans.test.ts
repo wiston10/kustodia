@@ -169,7 +169,7 @@ describe('modo sin conexión', () => {
     // Reenviar la misma cola (p. ej. se cortó la conexión antes de recibir la respuesta) no duplica nada
     const second = await t.call('POST', '/loans/sync', token, { operations: ops.slice(0, 2) });
     expect(second.body.results.every((r: any) => r.ok)).toBe(true);
-    const count = await t.pool.query('SELECT count(*)::int n FROM loans WHERE asset_id = $1', [asset.id]);
+    const count = await t.pool.query('SELECT count(*) n FROM loans WHERE asset_id = $1', [asset.id]);
     expect(count.rows[0].n).toBe(1);
   });
 

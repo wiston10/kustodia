@@ -62,8 +62,8 @@ describe('llaves de API', () => {
     const k = await newKey('lectura');
     const list = await t.call('GET', '/api-keys', token);
     expect(JSON.stringify(list.body)).not.toContain(k.key);
-    const dump = await t.pool.query('SELECT k.*, (SELECT json_agg(a) FROM audit_log a) AS audit FROM api_keys k');
-    expect(JSON.stringify(dump.rows)).not.toContain(k.key);
+    const dump = [...(await t.pool.query('SELECT * FROM api_keys')).rows, ...(await t.pool.query('SELECT * FROM audit_log')).rows];
+    expect(JSON.stringify(dump)).not.toContain(k.key);
     const other = await registerOrg(t, 'Ajena', 'empresa');
     expect((await t.call('DELETE', `/api-keys/${k.id}`, other.token)).status).toBe(404);
     expect((await t.call('DELETE', `/api-keys/${k.id}`, token)).status).toBe(204);
@@ -147,7 +147,7 @@ describe('webhooks', () => {
   it('se apaga solo si el servidor nunca responde', async () => {
     answer = 500;
     await t.pool.query(
-      `INSERT INTO webhook_deliveries (endpoint_id, event, payload, attempts, next_at, created_at) SELECT $1, 'activo.creado', '{}', 7, $2, $2 FROM generate_series(1,5)`,
+      `INSERT INTO webhook_deliveries (endpoint_id, event, payload, attempts, next_at, created_at) SELECT $1, 'activo.creado', '{}', 7, $2, $2 FROM (SELECT 1 UNION ALL SELECT 2 UNION ALL SELECT 3 UNION ALL SELECT 4 UNION ALL SELECT 5) g`,
       [hook.id, clock.now()]
     );
     await t.app.jobs.run();

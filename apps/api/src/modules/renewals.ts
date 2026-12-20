@@ -1,11 +1,11 @@
-import type pg from 'pg';
+import type { Client } from '../db/db';
 import type { Clock } from '../lib/clock';
 import { AppError } from '../lib/errors';
 import type { Ctx } from './context';
 import { addEvent } from './events';
 
 /** Corre la fecha de devolución de un préstamo abierto, si nadie más tiene reservado el activo. */
-export async function renewLoan(c: pg.PoolClient, ctx: Ctx, clock: Clock, loanId: string, dueAt: Date) {
+export async function renewLoan(c: Client, ctx: Ctx, clock: Clock, loanId: string, dueAt: Date) {
   const loan = (await c.query('SELECT * FROM loans WHERE id = $1 AND org_id = $2 FOR UPDATE', [loanId, ctx.orgId])).rows[0];
   if (!loan) throw new AppError('NOT_FOUND', 'Préstamo no encontrado.');
   if (loan.returned_at) throw new AppError('CONFLICT', 'Ese préstamo ya se devolvió.');

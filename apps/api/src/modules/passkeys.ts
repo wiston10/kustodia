@@ -85,8 +85,8 @@ export async function passkeyRoutes(app: FastifyInstance, opts: { db: Db; webaut
     }
     const c = info.credential;
     await db.pool.query(
-      `INSERT INTO webauthn_credentials (id, user_id, public_key, counter, transports, device_name)
-       VALUES ($1, $2, $3, $4, $5, $6) ON CONFLICT (id) DO NOTHING`,
+      `INSERT IGNORE INTO webauthn_credentials (id, user_id, public_key, counter, transports, device_name)
+       VALUES ($1, $2, $3, $4, $5, $6)`,
       [c.id, req.user.sub, Buffer.from(c.publicKey), c.counter, c.transports ?? [], body.deviceName ?? 'Dispositivo']
     );
     return reply.code(201).send({ id: c.id });
@@ -129,7 +129,7 @@ export async function passkeyRoutes(app: FastifyInstance, opts: { db: Db; webaut
     } catch {
       throw new AppError('UNAUTHORIZED', 'No se pudo verificar tu identidad con Face ID / huella.');
     }
-    await db.pool.query('UPDATE webauthn_credentials SET counter = $2, last_used_at = now() WHERE id = $1', [cred.id, newCounter]);
+    await db.pool.query('UPDATE webauthn_credentials SET counter = $2, last_used_at = now(3) WHERE id = $1', [cred.id, newCounter]);
     const user = (await db.pool.query('SELECT * FROM users WHERE id = $1', [cred.user_id])).rows[0];
     const org = (await db.pool.query('SELECT * FROM organizations WHERE id = $1', [user.org_id])).rows[0];
     if (!user.is_active) throw new AppError('UNAUTHORIZED', 'Usuario inactivo.');

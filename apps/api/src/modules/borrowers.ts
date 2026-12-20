@@ -28,7 +28,7 @@ const borrowerBody = z.object({
 /** Un mismo número no puede llevar a dos personas, sea como código o como carnet. */
 async function assertCodesFree(db: Db, orgId: string, codes: string[], exceptId: string | null = null) {
   const { rows } = await db.pool.query(
-    'SELECT full_name, code FROM borrowers WHERE org_id = $1 AND (code = ANY($2) OR card_code = ANY($2)) AND ($3::uuid IS NULL OR id <> $3) LIMIT 1',
+    'SELECT full_name, code FROM borrowers WHERE org_id = $1 AND (code = ANY($2) OR card_code = ANY($2)) AND ($3 IS NULL OR id <> $3) LIMIT 1',
     [orgId, codes, exceptId]
   );
   if (rows[0]) throw new AppError('CONFLICT', `Ese código o carnet ya es de ${rows[0].full_name} (${rows[0].code}).`);
@@ -37,9 +37,9 @@ async function assertCodesFree(db: Db, orgId: string, codes: string[], exceptId:
 /** Fin del bloqueo vigente más largo y préstamos abiertos, calculados en la consulta. */
 export const BORROWER_SELECT = `
   SELECT b.*,
-         (SELECT max(coalesce(s.ends_at, 'infinity'::timestamptz)) FROM sanctions s
+         (SELECT max(coalesce(s.ends_at, '9999-12-31 23:59:59')) FROM sanctions s
            WHERE s.borrower_id = b.id AND s.kind = 'bloqueo' AND s.lifted_at IS NULL
-             AND s.starts_at <= now() AND (s.ends_at IS NULL OR s.ends_at > now())) AS blocked_until,
+             AND s.starts_at <= now(3) AND (s.ends_at IS NULL OR s.ends_at > now(3))) AS blocked_until,
          (SELECT count(*) FROM loans l WHERE l.borrower_id = b.id AND l.returned_at IS NULL) AS open_loans
     FROM borrowers b`;
 
@@ -50,11 +50,11 @@ export async function borrowerRoutes(app: FastifyInstance, { db }: { db: Db }) {
     const where = ['b.org_id = $1'];
     if (q.search) {
       params.push(`%${q.search}%`);
-      where.push(`(b.full_name ILIKE $${params.length} OR b.code ILIKE $${params.length} OR b.group_name ILIKE $${params.length})`);
+      where.push(`(b.full_name LIKE $${params.length} OR b.code LIKE $${params.length} OR b.group_name LIKE $${params.length})`);
     }
     const inner = `${BORROWER_SELECT} WHERE ${where.join(' AND ')}`;
     const outer = q.blocked ? `SELECT * FROM (${inner}) x WHERE blocked_until IS NOT NULL` : `SELECT * FROM (${inner}) x`;
-    const total = (await db.pool.query(`SELECT count(*)::int n FROM (${outer}) y`, params)).rows[0].n;
+    const total = (await db.pool.query(`SELECT count(*) n FROM (${outer}) y`, params)).rows[0].n;
     params.push(q.pageSize, (q.page - 1) * q.pageSize);
     const { rows } = await db.pool.query(`${outer} ORDER BY full_name LIMIT $${params.length - 1} OFFSET $${params.length}`, params);
     return { items: rows.map(toBorrower), total, page: q.page, pageSize: q.pageSize };
@@ -68,7 +68,7 @@ export async function borrowerRoutes(app: FastifyInstance, { db }: { db: Db }) {
     try {
       const { rows } = await db.pool.query(
         `INSERT INTO borrowers (org_id, code, full_name, email, phone, group_name, notes, card_code)
-         VALUES ($1,$2,$3,$4,$5,$6,$7,$8) RETURNING *, NULL::timestamptz AS blocked_until, 0 AS open_loans`,
+         VALUES ($1,$2,$3,$4,$5,$6,$7,$8) RETURNING *, NULL AS blocked_until, 0 AS open_loans`,
         [req.user.orgId, code, b.fullName, b.email ?? null, b.phone, b.groupName, b.notes, cardCode]
       );
       reply.code(201);
@@ -103,17 +103,19 @@ export async function borrowerRoutes(app: FastifyInstance, { db }: { db: Db }) {
           continue;
         }
         seen.add(code);
-        const { rows } = await c.query(
-          `INSERT INTO borrowers (org_id, code, full_name, email, phone, group_name, notes)
-           VALUES ($1,$2,$3,$4,$5,$6,$7)
-           ON CONFLICT (org_id, code) DO UPDATE SET full_name = EXCLUDED.full_name,
-             email = coalesce(EXCLUDED.email, borrowers.email), phone = coalesce(EXCLUDED.phone, borrowers.phone),
-             group_name = coalesce(EXCLUDED.group_name, borrowers.group_name), notes = coalesce(EXCLUDED.notes, borrowers.notes)
-           RETURNING (xmax = 0) AS inserted`,
-          [orgId, code, b.fullName, b.email ?? null, b.phone, b.groupName, b.notes]
-        );
-        if (rows[0].inserted) created++;
-        else updated++;
+        const values = [orgId, code, b.fullName, b.email ?? null, b.phone, b.groupName, b.notes];
+        const existing = (await c.query('SELECT id FROM borrowers WHERE org_id = $1 AND code = $2 FOR UPDATE', [orgId, code])).rows[0];
+        if (existing) {
+          await c.query(
+            `UPDATE borrowers SET full_name = $3, email = coalesce($4, email), phone = coalesce($5, phone),
+                    group_name = coalesce($6, group_name), notes = coalesce($7, notes) WHERE org_id = $1 AND code = $2`,
+            values
+          );
+          updated++;
+        } else {
+          await c.query('INSERT INTO borrowers (org_id, code, full_name, email, phone, group_name, notes) VALUES ($1,$2,$3,$4,$5,$6,$7)', values);
+          created++;
+        }
       }
       return { created, updated, ...(errors.length ? { errors } : {}) };
     });
@@ -160,7 +162,7 @@ export async function borrowerRoutes(app: FastifyInstance, { db }: { db: Db }) {
     const { active } = z.object({ active: z.enum(['true', 'false']).default('true') }).parse(req.query);
     const { rows } = await db.pool.query(
       `SELECT s.*, b.full_name AS borrower_name FROM sanctions s JOIN borrowers b ON b.id = s.borrower_id
-        WHERE s.org_id = $1 ${active === 'true' ? "AND s.lifted_at IS NULL AND (s.ends_at IS NULL OR s.ends_at > now())" : ''}
+        WHERE s.org_id = $1 ${active === 'true' ? "AND s.lifted_at IS NULL AND (s.ends_at IS NULL OR s.ends_at > now(3))" : ''}
         ORDER BY s.created_at DESC LIMIT 500`,
       [req.user.orgId]
     );
@@ -191,7 +193,7 @@ export async function borrowerRoutes(app: FastifyInstance, { db }: { db: Db }) {
   app.post('/sanctions/:id/lift', { preHandler: app.requireAuth(ROLES.manage) }, async (req) => {
     const { id } = idParam.parse(req.params);
     const { rows } = await db.pool.query(
-      'UPDATE sanctions SET lifted_at = now() WHERE id = $1 AND org_id = $2 AND lifted_at IS NULL RETURNING *',
+      'UPDATE sanctions SET lifted_at = now(3) WHERE id = $1 AND org_id = $2 AND lifted_at IS NULL RETURNING *',
       [id, req.user.orgId]
     );
     if (!rows[0]) throw new AppError('NOT_FOUND', 'Sanción no encontrada o ya levantada.');

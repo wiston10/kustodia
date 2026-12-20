@@ -10,18 +10,18 @@ export async function dashboardRoutes(app: FastifyInstance, { db, clock }: { db:
     const orgId = req.user.orgId;
     const now = clock.now();
     const [statusRows, org, loans, blocked, recent, overdue] = await Promise.all([
-      db.pool.query('SELECT status, count(*)::int n FROM assets WHERE org_id = $1 GROUP BY status', [orgId]),
+      db.pool.query('SELECT status, count(*) n FROM assets WHERE org_id = $1 GROUP BY status', [orgId]),
       db.pool.query('SELECT asset_limit FROM organizations WHERE id = $1', [orgId]),
       db.pool.query(
-        `SELECT count(*)::int open, count(*) FILTER (WHERE due_at < $2)::int overdue FROM loans WHERE org_id = $1 AND returned_at IS NULL`,
+        `SELECT count(*) open, CAST(count(CASE WHEN due_at < $2 THEN 1 END) AS SIGNED) overdue FROM loans WHERE org_id = $1 AND returned_at IS NULL`,
         [orgId, now]
       ),
       db.pool.query(
-        `SELECT count(DISTINCT borrower_id)::int n FROM sanctions WHERE org_id = $1 AND kind = 'bloqueo' AND lifted_at IS NULL
+        `SELECT count(DISTINCT borrower_id) n FROM sanctions WHERE org_id = $1 AND kind = 'bloqueo' AND lifted_at IS NULL
            AND starts_at <= $2 AND (ends_at IS NULL OR ends_at > $2)`,
         [orgId, now]
       ),
-      db.pool.query(`SELECT count(*)::int n FROM loans WHERE org_id = $1 AND checked_out_at > $2`, [orgId, new Date(now.getTime() - 30 * 86_400_000)]),
+      db.pool.query(`SELECT count(*) n FROM loans WHERE org_id = $1 AND checked_out_at > $2`, [orgId, new Date(now.getTime() - 30 * 86_400_000)]),
       db.pool.query(`${LOAN_SELECT} WHERE l.org_id = $1 AND l.returned_at IS NULL AND l.due_at < $2 ORDER BY l.due_at LIMIT 10`, [orgId, now]),
     ]);
     const assets: Record<AssetStatus, number> = { disponible: 0, prestado: 0, mantenimiento: 0, traslado: 0, baja: 0 };

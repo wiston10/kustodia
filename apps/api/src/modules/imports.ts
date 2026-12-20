@@ -108,8 +108,8 @@ export async function importRoutes(app: FastifyInstance, { db, clock }: { db: Db
         if (prev) {
           await c.query(
             `UPDATE assets SET name = $2, category_id = coalesce($3, category_id), brand = coalesce($4, brand), model = coalesce($5, model),
-                    serial = coalesce($6, serial), location = coalesce($7, location), condition = coalesce($8, condition),
-                    value = coalesce($9, value), notes = coalesce($10, notes), updated_at = now() WHERE id = $1`,
+                    serial = coalesce($6, serial), location = coalesce($7, location), "condition" = coalesce($8, "condition"),
+                    value = coalesce($9, value), notes = coalesce($10, notes), updated_at = now(3) WHERE id = $1`,
             [prev.id, a.name, cat?.id ?? null, a.brand, a.model, a.serial, a.location, a.cond, a.money, a.notes]
           );
           await addEvent(c, { orgId: ctx.orgId, assetId: prev.id, type: 'ACTUALIZADO', actorId: ctx.userId, at, data: { importado: true } });
@@ -120,7 +120,7 @@ export async function importRoutes(app: FastifyInstance, { db, clock }: { db: Db
         while (!code || (code !== a.code && (existing.has(code) || seen.has(code)))) code = suggestAssetCode(cat?.name ?? 'Activo', ++seq);
         seen.add(code);
         const { rows } = await c.query(
-          `INSERT INTO assets (org_id, category_id, code, name, brand, model, serial, location, condition, value, notes, site_id)
+          `INSERT INTO assets (org_id, category_id, code, name, brand, model, serial, location, "condition", value, notes, site_id)
            VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12) RETURNING id`,
           [ctx.orgId, cat?.id ?? null, code, a.name, a.brand, a.model, a.serial, a.location, a.cond ?? 'bueno', a.money, a.notes, a.siteId]
         );

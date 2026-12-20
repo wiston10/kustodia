@@ -71,8 +71,8 @@ export async function kioskRoutes(app: FastifyInstance, { db, clock, loans, lock
     const { code } = z.object({ code: z.string().min(1).max(64) }).parse(req.params);
     const a = (
       await db.pool.query(
-        `SELECT a.code, a.name, a.status, c.* FROM assets a LEFT JOIN LATERAL (
-            SELECT requires_photos, requires_signature, requires_person_photo, requires_approval FROM asset_categories WHERE id = a.category_id) c ON TRUE
+        `SELECT a.code, a.name, a.status, c.requires_photos, c.requires_signature, c.requires_person_photo, c.requires_approval
+           FROM assets a LEFT JOIN asset_categories c ON c.id = a.category_id
           WHERE a.org_id = $1 AND a.code = $2 AND a.status <> 'baja'`,
         [req.user.orgId, normalizeCode(code)]
       )

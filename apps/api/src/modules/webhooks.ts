@@ -23,12 +23,12 @@ export async function enqueueWebhooks(
 ) {
   await q.query(
     `INSERT INTO webhook_deliveries (endpoint_id, event, payload, next_at, created_at)
-     SELECT w.id, $2, jsonb_build_object('id', $3::text, 'evento', $2::text, 'fecha', $4::text, 'datos', jsonb_build_object(
-              'activo', jsonb_build_object('id', a.id, 'codigo', a.code, 'nombre', a.name),
-              'persona', CASE WHEN b.id IS NULL THEN NULL ELSE jsonb_build_object('id', b.id, 'codigo', b.code, 'nombre', b.full_name) END,
-              'prestamoId', $7::uuid, 'detalle', $8::jsonb)), $9, $9
+     SELECT w.id, $2, JSON_OBJECT('id', $3, 'evento', $2, 'fecha', $4, 'datos', JSON_OBJECT(
+              'activo', JSON_OBJECT('id', a.id, 'codigo', a.code, 'nombre', a.name),
+              'persona', CASE WHEN b.id IS NULL THEN NULL ELSE JSON_OBJECT('id', b.id, 'codigo', b.code, 'nombre', b.full_name) END,
+              'prestamoId', $7, 'detalle', JSON_EXTRACT($8, '$'))), $9, $9
        FROM webhook_endpoints w JOIN assets a ON a.id = $5 LEFT JOIN borrowers b ON b.id = $6
-      WHERE w.org_id = $1 AND w.is_active AND $2 = ANY(w.events)`,
+      WHERE w.org_id = $1 AND w.is_active AND JSON_CONTAINS(w.events, JSON_QUOTE($2))`,
     [e.orgId, e.event, e.eventId, e.at.toISOString(), e.assetId, e.borrowerId ?? null, e.loanId ?? null, e.data ?? {}, e.at]
   );
 }
@@ -79,7 +79,8 @@ export function createWebhookSender(db: Db, clock: Clock, allowPrivate: boolean)
       [d.id, wait ? 'pendiente' : 'fallido', status, error, wait ? new Date(now.getTime() + wait) : null]
     );
     if (!wait) {
-      await db.pool.query('UPDATE webhook_endpoints SET failures = failures + 1, is_active = is_active AND failures + 1 < $2 WHERE id = $1', [d.endpoint_id, MAX_FAILURES]);
+      await db.pool.query(// MySQL asigna de izquierda a derecha: is_active se calcula antes de sumar el fallo
+      'UPDATE webhook_endpoints SET is_active = is_active AND failures + 1 < $2, failures = failures + 1 WHERE id = $1', [d.endpoint_id, MAX_FAILURES]);
     }
   }
 
@@ -88,11 +89,10 @@ export function createWebhookSender(db: Db, clock: Clock, allowPrivate: boolean)
     // Préstamos recién vencidos: se marcan todos, haya o no webhooks, para no avisar atrasados al crear uno.
     await db.tx(async (c) => {
       const { rows } = await c.query(
-        `UPDATE loans SET overdue_event_at = $1 WHERE id IN (
-           SELECT id FROM loans WHERE returned_at IS NULL AND overdue_event_at IS NULL AND due_at < $1 LIMIT 500 FOR UPDATE SKIP LOCKED)
-         RETURNING id, org_id, asset_id, borrower_id, due_at`,
+        'SELECT id, org_id, asset_id, borrower_id, due_at FROM loans WHERE returned_at IS NULL AND overdue_event_at IS NULL AND due_at < $1 LIMIT 500 FOR UPDATE SKIP LOCKED',
         [now]
       );
+      if (rows.length) await c.query('UPDATE loans SET overdue_event_at = $1 WHERE id = ANY($2)', [now, rows.map((r) => r.id)]);
       for (const l of rows) {
         await enqueueWebhooks(c, {
           orgId: l.org_id, event: 'prestamo.vencido', eventId: `vencido_${l.id}`, assetId: l.asset_id, borrowerId: l.borrower_id, loanId: l.id, at: now, data: { vencio: l.due_at.toISOString() },
@@ -138,7 +138,7 @@ export async function webhookRoutes(app: FastifyInstance, { db, clock, sender, a
 
   app.post('/webhooks', manage, async (req, reply) => {
     const b = bodySchema.parse(req.body);
-    const n = (await db.pool.query('SELECT count(*)::int n FROM webhook_endpoints WHERE org_id = $1', [req.user.orgId])).rows[0].n;
+    const n = (await db.pool.query('SELECT count(*) n FROM webhook_endpoints WHERE org_id = $1', [req.user.orgId])).rows[0].n;
     if (n >= 10) throw new AppError('CONFLICT', 'Puedes tener hasta 10 webhooks.');
     const secret = `whsec_${randomBytes(24).toString('base64url')}`;
     const { rows } = await db.pool.query(

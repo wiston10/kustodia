@@ -5,9 +5,22 @@ import type { Db } from '../db/db';
 import type { Clock } from '../lib/clock';
 import { toPdf, toXlsx, type Column, type TableDoc } from '../lib/documents';
 import { AppError } from '../lib/errors';
+import { bucketOf, bucketsBetween, type Bucket } from '../lib/zoned';
 import { ROLES } from '../plugins/auth';
 
 const DAY = 86_400_000;
+
+/** Agrupa los préstamos por día, semana o mes local; los periodos sin préstamos también salen, en cero. */
+function byPeriod(rows: Array<{ at: Date; late: unknown }>, from: Date, to: Date, tz: string, bucket: Bucket) {
+  const out = new Map(bucketsBetween(from, to, tz, bucket).map((start) => [start, { start, loans: 0, late: 0 }]));
+  for (const r of rows) {
+    const p = out.get(bucketOf(r.at, tz, bucket));
+    if (!p) continue;
+    p.loans++;
+    if (Number(r.late)) p.late++;
+  }
+  return [...out.values()];
+}
 const MAX_ROWS = { xlsx: 20_000, pdf: 3_000 };
 
 const rangeQuery = z.object({
@@ -30,41 +43,39 @@ export async function reportRoutes(app: FastifyInstance, { db, clock }: { db: Db
     const org = await orgOf(orgId);
     const now = clock.now();
     const from = new Date(now.getTime() - days * DAY);
-    const bucket = days <= 31 ? 'day' : days <= 190 ? 'week' : 'month';
+    const bucket: Bucket = days <= 31 ? 'day' : days <= 190 ? 'week' : 'month';
     // Un préstamo cuenta como tarde si pasó la gracia, lo hayan devuelto ya o no.
     const base = `
       WITH l AS (
         SELECT l.*, a.category_id, a.code, a.name AS asset_name,
-               coalesce(l.returned_at, $3) > l.due_at + make_interval(mins => $5) AS late
+               coalesce(l.returned_at, $3) > l.due_at + INTERVAL ($5) MINUTE AS late
           FROM loans l JOIN assets a ON a.id = l.asset_id
-         WHERE l.org_id = $1 AND l.checked_out_at >= $2 AND l.checked_out_at <= $3 AND ($4::uuid IS NULL OR l.site_id = $4))`;
+         WHERE l.org_id = $1 AND l.checked_out_at >= $2 AND l.checked_out_at <= $3 AND ($4 IS NULL OR l.site_id = $4))`;
     const p = [orgId, from, now, siteId ?? null, org.grace];
     const [totals, periods, top, cats, sites, maint, losses] = await Promise.all([
       db.pool.query(
-        `${base} SELECT count(*)::int loans, count(*) FILTER (WHERE late)::int late,
-                avg(extract(epoch FROM returned_at - checked_out_at) / 3600) FILTER (WHERE returned_at IS NOT NULL)::float hours FROM l`, p),
+        `${base} SELECT count(*) loans, CAST(count(CASE WHEN late THEN 1 END) AS SIGNED) late,
+                CAST(avg(CASE WHEN returned_at IS NOT NULL THEN TIMESTAMPDIFF(SECOND, checked_out_at, returned_at) / 3600 END) AS DOUBLE) hours FROM l`, p),
       db.pool.query(
-        `${base} SELECT to_char(g, 'YYYY-MM-DD') AS start, count(l.id)::int loans, count(l.id) FILTER (WHERE l.late)::int late
-           FROM generate_series(date_trunc('${bucket}', $2::timestamptz AT TIME ZONE $6), $3::timestamptz AT TIME ZONE $6, '1 ${bucket}') g
-           LEFT JOIN l ON date_trunc('${bucket}', l.checked_out_at AT TIME ZONE $6) = g GROUP BY g ORDER BY g`, [...p, org.tz]),
+        `${base} SELECT checked_out_at AS at, late FROM l`, p),
       db.pool.query(
-        `${base} SELECT asset_id AS id, code, asset_name AS name, count(*)::int loans,
-                round(sum(extract(epoch FROM coalesce(returned_at, $3) - checked_out_at)) / 3600)::int hours
+        `${base} SELECT asset_id AS id, code, asset_name AS name, count(*) loans,
+                CAST(round(sum(TIMESTAMPDIFF(SECOND, checked_out_at, coalesce(returned_at, $3))) / 3600) AS SIGNED) hours
            FROM l GROUP BY 1,2,3 ORDER BY loans DESC, hours DESC, code LIMIT 10`, p),
       db.pool.query(
-        `${base} SELECT coalesce(c.name, 'Sin categoría') AS name, count(*)::int loans, count(*) FILTER (WHERE late)::int late
+        `${base} SELECT coalesce(c.name, 'Sin categoría') AS name, count(*) loans, CAST(count(CASE WHEN late THEN 1 END) AS SIGNED) late
            FROM l LEFT JOIN asset_categories c ON c.id = l.category_id GROUP BY 1 ORDER BY 2 DESC, 1 LIMIT 10`, p),
       db.pool.query(
-        `${base} SELECT s.id, s.name, (SELECT count(*)::int FROM assets a WHERE a.site_id = s.id AND a.status <> 'baja') AS assets,
-                count(l.id)::int loans, count(l.id) FILTER (WHERE l.late)::int late
+        `${base} SELECT s.id, s.name, (SELECT count(*) FROM assets a WHERE a.site_id = s.id AND a.status <> 'baja') AS assets,
+                count(l.id) loans, CAST(count(CASE WHEN l.late THEN l.id END) AS SIGNED) late
            FROM sites s LEFT JOIN l ON l.site_id = s.id
-          WHERE s.org_id = $1 AND ($4::uuid IS NULL OR s.id = $4) GROUP BY s.id ORDER BY loans DESC, s.name`, p),
+          WHERE s.org_id = $1 AND ($4 IS NULL OR s.id = $4) GROUP BY s.id ORDER BY loans DESC, s.name`, p),
       db.pool.query(
-        `SELECT coalesce(sum(m.cost), 0)::float cost FROM maintenance m JOIN assets a ON a.id = m.asset_id
-          WHERE m.org_id = $1 AND m.closed_at >= $2 AND m.closed_at <= $3 AND ($4::uuid IS NULL OR a.site_id = $4)`, p.slice(0, 4)),
+        `SELECT CAST(coalesce(sum(m.cost), 0) AS DOUBLE) cost FROM maintenance m JOIN assets a ON a.id = m.asset_id
+          WHERE m.org_id = $1 AND m.closed_at >= $2 AND m.closed_at <= $3 AND ($4 IS NULL OR a.site_id = $4)`, p.slice(0, 4)),
       db.pool.query(
-        `SELECT id, code, name, retire_kind AS kind, value::float AS value, retired_at AS at FROM assets
-          WHERE org_id = $1 AND status = 'baja' AND retire_kind = ANY($5) AND retired_at >= $2 AND retired_at <= $3 AND ($4::uuid IS NULL OR site_id = $4)
+        `SELECT id, code, name, retire_kind AS kind, CAST(value AS DOUBLE) AS value, retired_at AS at FROM assets
+          WHERE org_id = $1 AND status = 'baja' AND retire_kind = ANY($5) AND retired_at >= $2 AND retired_at <= $3 AND ($4 IS NULL OR site_id = $4)
           ORDER BY retired_at DESC`, [...p.slice(0, 4), LOSS_KINDS]),
     ]);
     const t = totals.rows[0];
@@ -76,7 +87,7 @@ export async function reportRoutes(app: FastifyInstance, { db, clock }: { db: Db
         loans: t.loans, late: t.late, avgHours: t.hours, maintenanceCost: maint.rows[0].cost,
         losses: losses.rows.length, lossValue: losses.rows.reduce((s, r) => s + (r.value ?? 0), 0),
       },
-      periods: periods.rows,
+      periods: byPeriod(periods.rows, from, now, org.tz, bucket),
       topAssets: top.rows,
       categories: cats.rows,
       sites: sites.rows,
@@ -104,10 +115,10 @@ export async function reportRoutes(app: FastifyInstance, { db, clock }: { db: Db
         { label: 'Marca y modelo', width: 11 }, { label: 'Serial', width: 9 }, { label: 'Estado', width: 10 }, { label: 'Condición', width: 7 }, { label: 'Valor', width: 8, kind: 'money' }, { label: 'Lo tiene', width: 12 },
       ];
       rows = await query(
-        `SELECT a.*, a.value::float AS val, c.name AS cat, s.name AS site, b.full_name AS holder FROM assets a
+        `SELECT a.*, CAST(a.value AS DOUBLE) AS val, c.name AS cat, s.name AS site, b.full_name AS holder FROM assets a
            LEFT JOIN asset_categories c ON c.id = a.category_id LEFT JOIN sites s ON s.id = a.site_id
            LEFT JOIN loans l ON l.asset_id = a.id AND l.returned_at IS NULL LEFT JOIN borrowers b ON b.id = l.borrower_id
-          WHERE a.org_id = $1 AND ($2::uuid IS NULL OR a.site_id = $2) ORDER BY a.code`, [orgId, site]);
+          WHERE a.org_id = $1 AND ($2 IS NULL OR a.site_id = $2) ORDER BY a.code`, [orgId, site]);
       map = (r) => [r.code, r.name, r.cat, r.site, r.location, [r.brand, r.model].filter(Boolean).join(' '), r.serial,
         r.status === 'baja' && r.retire_kind ? `De baja: ${RETIRE_LABEL[r.retire_kind as RetireKind]}` : STATUS[r.status], CONDITION[r.condition], r.val, r.holder];
     } else if (type === 'prestamos' || type === 'vencidos') {
@@ -118,10 +129,10 @@ export async function reportRoutes(app: FastifyInstance, { db, clock }: { db: Db
       ];
       rows = await query(
         `SELECT l.*, a.name, a.code, b.full_name, b.code AS bcode, b.phone, s.name AS site,
-                coalesce(l.returned_at, $4) > l.due_at + make_interval(mins => $5) AS late
+                coalesce(l.returned_at, $4) > l.due_at + INTERVAL ($5) MINUTE AS late
            FROM loans l JOIN assets a ON a.id = l.asset_id JOIN borrowers b ON b.id = l.borrower_id LEFT JOIN sites s ON s.id = l.site_id
-          WHERE l.org_id = $1 AND ($2::uuid IS NULL OR l.site_id = $2)
-            AND ${ranged ? 'l.checked_out_at >= $3' : 'l.returned_at IS NULL AND l.due_at < $4 AND $3::timestamptz IS NOT NULL'}
+          WHERE l.org_id = $1 AND ($2 IS NULL OR l.site_id = $2)
+            AND ${ranged ? 'l.checked_out_at >= $3' : 'l.returned_at IS NULL AND l.due_at < $4 AND $3 IS NOT NULL'}
           ORDER BY ${ranged ? 'l.checked_out_at DESC' : 'l.due_at'}`, [orgId, site, from, now, org.grace]);
       map = (r) => [r.name, r.code, r.full_name, r.bcode, r.phone, r.site, when(r.checked_out_at), when(r.due_at), when(r.returned_at),
         r.returned_at ? (r.late ? 'Devuelto tarde' : 'A tiempo') : r.due_at < now ? 'Vencido' : 'En uso'];
@@ -131,8 +142,8 @@ export async function reportRoutes(app: FastifyInstance, { db, clock }: { db: Db
         { label: 'Entró', width: 10 }, { label: 'Salió', width: 10 }, { label: 'Qué se hizo', width: 18 }, { label: 'Costo', width: 8, kind: 'money' },
       ];
       rows = await query(
-        `SELECT m.*, m.cost::float AS cost, a.name, a.code FROM maintenance m JOIN assets a ON a.id = m.asset_id
-          WHERE m.org_id = $1 AND ($2::uuid IS NULL OR a.site_id = $2) AND (m.opened_at >= $3 OR m.closed_at IS NULL OR m.closed_at >= $3) ORDER BY m.opened_at DESC`, [orgId, site, from]);
+        `SELECT m.*, CAST(m.cost AS DOUBLE) AS cost, a.name, a.code FROM maintenance m JOIN assets a ON a.id = m.asset_id
+          WHERE m.org_id = $1 AND ($2 IS NULL OR a.site_id = $2) AND (m.opened_at >= $3 OR m.closed_at IS NULL OR m.closed_at >= $3) ORDER BY m.opened_at DESC`, [orgId, site, from]);
       map = (r) => [r.name, r.code, r.kind === 'preventivo' ? 'Preventivo' : 'Correctivo', r.reason, r.provider, when(r.opened_at), when(r.closed_at) ?? 'En curso', r.resolution, r.cost];
     } else {
       columns = [{ label: 'Fecha', width: 10 }, { label: 'Quién', width: 14 }, { label: 'Qué hizo', width: 18 }, { label: 'Detalle', width: 36 }, { label: 'IP', width: 10 }];

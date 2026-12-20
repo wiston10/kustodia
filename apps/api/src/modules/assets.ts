@@ -47,7 +47,7 @@ export async function assetRoutes(app: FastifyInstance, { db, clock }: { db: Db;
     const where = ['a.org_id = $1'];
     if (q.search) {
       params.push(`%${q.search}%`);
-      where.push(`(a.name ILIKE $${params.length} OR a.code ILIKE $${params.length} OR a.serial ILIKE $${params.length})`);
+      where.push(`(a.name LIKE $${params.length} OR a.code LIKE $${params.length} OR a.serial LIKE $${params.length})`);
     }
     if (q.status) {
       params.push(q.status);
@@ -64,7 +64,7 @@ export async function assetRoutes(app: FastifyInstance, { db, clock }: { db: Db;
       where.push(`a.site_id = $${params.length}`);
     }
     const w = where.join(' AND ');
-    const total = (await db.pool.query(`SELECT count(*)::int n FROM assets a WHERE ${w}`, params)).rows[0].n;
+    const total = (await db.pool.query(`SELECT count(*) n FROM assets a WHERE ${w}`, params)).rows[0].n;
     params.push(q.pageSize, (q.page - 1) * q.pageSize);
     const { rows } = await db.pool.query(
       `${ASSET_SELECT} WHERE ${w} ORDER BY a.code LIMIT $${params.length - 1} OFFSET $${params.length}`,
@@ -87,7 +87,7 @@ export async function assetRoutes(app: FastifyInstance, { db, clock }: { db: Db;
       }
       let code = body.code ? normalizeCode(body.code) : '';
       if (!code) {
-        const total = (await c.query('SELECT count(*)::int n FROM assets WHERE org_id = $1', [ctx.orgId])).rows[0].n;
+        const total = (await c.query('SELECT count(*) n FROM assets WHERE org_id = $1', [ctx.orgId])).rows[0].n;
         for (let seq = total + 1; ; seq++) {
           code = suggestAssetCode(categoryName, seq);
           const used = await c.query('SELECT 1 FROM assets WHERE org_id = $1 AND code = $2', [ctx.orgId, code]);
@@ -98,7 +98,7 @@ export async function assetRoutes(app: FastifyInstance, { db, clock }: { db: Db;
       try {
         row = (
           await c.query(
-            `INSERT INTO assets (org_id, category_id, code, name, brand, model, serial, location, condition, value, notes, site_id)
+            `INSERT INTO assets (org_id, category_id, code, name, brand, model, serial, location, "condition", value, notes, site_id)
              VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12) RETURNING *`,
             [ctx.orgId, body.categoryId ?? null, code, body.name, body.brand, body.model, body.serial, body.location, body.condition, body.value ?? null, body.notes, siteId]
           )
@@ -122,7 +122,7 @@ export async function assetRoutes(app: FastifyInstance, { db, clock }: { db: Db;
       db.pool.query('SELECT * FROM maintenance WHERE asset_id = $1 AND closed_at IS NULL', [a.id]),
       db.pool.query(
         `SELECT r.*, b.full_name AS borrower_name FROM reservations r JOIN borrowers b ON b.id = r.borrower_id
-          WHERE r.asset_id = $1 AND r.status = 'activa' AND r.ends_at > now() ORDER BY r.starts_at`,
+          WHERE r.asset_id = $1 AND r.status = 'activa' AND r.ends_at > now(3) ORDER BY r.starts_at`,
         [a.id]
       ),
     ]);
@@ -164,12 +164,12 @@ export async function assetRoutes(app: FastifyInstance, { db, clock }: { db: Db;
     for (const [k, v] of Object.entries(fields)) {
       if (v === undefined) continue;
       params.push(v);
-      sets.push(`${k} = $${params.length}`);
+      sets.push(`"${k}" = $${params.length}`);
     }
     if (!sets.length) throw new AppError('BAD_REQUEST', 'No hay cambios.');
     const row = await db.tx(async (c) => {
       const r = (
-        await c.query(`UPDATE assets SET ${sets.join(', ')}, updated_at = now() WHERE id = $1 AND org_id = $2 RETURNING *`, params)
+        await c.query(`UPDATE assets SET ${sets.join(', ')}, updated_at = now(3) WHERE id = $1 AND org_id = $2 RETURNING *`, params)
       ).rows[0];
       if (!r) throw new AppError('NOT_FOUND', 'Activo no encontrado.');
       await addEvent(c, { orgId: ctx.orgId, assetId: id, type: 'ACTUALIZADO', actorId: ctx.userId, at: clock.now(), data: { campos: Object.keys(body) } });
@@ -191,7 +191,7 @@ export async function assetRoutes(app: FastifyInstance, { db, clock }: { db: Db;
       if (a.status === 'traslado') throw new AppError('NOT_AVAILABLE', 'El activo está en un traslado: recíbelo o cancélalo primero.');
       if (a.status === 'baja') throw new AppError('CONFLICT', 'El activo ya está de baja.');
       const r = (
-        await c.query(`UPDATE assets SET status = 'baja', retire_kind = $2, retired_at = $3, updated_at = now() WHERE id = $1 RETURNING *`, [id, kind, clock.now()])
+        await c.query(`UPDATE assets SET status = 'baja', retire_kind = $2, retired_at = $3, updated_at = now(3) WHERE id = $1 RETURNING *`, [id, kind, clock.now()])
       ).rows[0];
       await addEvent(c, { orgId: ctx.orgId, assetId: id, type: 'DADO_DE_BAJA', actorId: ctx.userId, at: clock.now(), data: { motivo: `${RETIRE_LABEL[kind]}: ${reason}` } });
       return r;
@@ -245,7 +245,7 @@ export async function assetRoutes(app: FastifyInstance, { db, clock }: { db: Db;
           [ctx.orgId, id, body.reason, ctx.userId, body.kind, body.provider, body.photos]
         )
       ).rows[0];
-      await c.query(`UPDATE assets SET status = 'mantenimiento', updated_at = now() WHERE id = $1`, [id]);
+      await c.query(`UPDATE assets SET status = 'mantenimiento', updated_at = now(3) WHERE id = $1`, [id]);
       await addEvent(c, { orgId: ctx.orgId, assetId: id, type: 'MANTENIMIENTO_INICIO', actorId: ctx.userId, at: clock.now(), data: { motivo: body.reason, tipo: body.kind } });
       return m;
     });
@@ -265,13 +265,13 @@ export async function assetRoutes(app: FastifyInstance, { db, clock }: { db: Db;
       if (m.closed_at) throw new AppError('CONFLICT', 'El mantenimiento ya está cerrado.');
       const r = (
         await c.query(
-          'UPDATE maintenance SET closed_at = now(), closed_by = $2, resolution = $3, cost = $4, provider = coalesce($5, provider) WHERE id = $1 RETURNING *',
+          'UPDATE maintenance SET closed_at = now(3), closed_by = $2, resolution = $3, cost = $4, provider = coalesce($5, provider) WHERE id = $1 RETURNING *',
           [id, ctx.userId, body.resolution, body.cost ?? null, body.provider]
         )
       ).rows[0];
       // Si lo dieron de baja durante el arreglo, sigue de baja.
       await c.query(
-        `UPDATE assets SET status = CASE WHEN status = 'mantenimiento' THEN 'disponible' ELSE status END, condition = $2, updated_at = now() WHERE id = $1`,
+        `UPDATE assets SET status = CASE WHEN status = 'mantenimiento' THEN 'disponible' ELSE status END, "condition" = $2, updated_at = now(3) WHERE id = $1`,
         [m.asset_id, body.condition]
       );
       await addEvent(c, {

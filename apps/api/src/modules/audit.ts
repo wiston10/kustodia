@@ -80,11 +80,11 @@ export const toAudit = (r: any): AuditEntry => ({
 export async function auditRoutes(app: FastifyInstance, { db }: { db: Db }) {
   app.get('/audit', { preHandler: app.requireAuth(ROLES.manage) }, async (req) => {
     const q = paging.extend({ actorId: z.string().uuid().optional(), action: z.string().max(100).optional() }).parse(req.query);
-    const where = `org_id = $1 AND ($2::uuid IS NULL OR actor_id = $2) AND ($3::text IS NULL OR action = $3)`;
+    const where = `org_id = $1 AND ($2 IS NULL OR actor_id = $2) AND ($3 IS NULL OR action = $3)`;
     const params = [req.user.orgId, q.actorId ?? null, q.action ?? null];
     const [rows, total] = await Promise.all([
       db.pool.query(`SELECT * FROM audit_log WHERE ${where} ORDER BY id DESC LIMIT $4 OFFSET $5`, [...params, q.pageSize, (q.page - 1) * q.pageSize]),
-      db.pool.query(`SELECT count(*)::int n FROM audit_log WHERE ${where}`, params),
+      db.pool.query(`SELECT count(*) n FROM audit_log WHERE ${where}`, params),
     ]);
     return { items: rows.rows.map(toAudit), total: total.rows[0].n };
   });

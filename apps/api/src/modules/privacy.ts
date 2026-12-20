@@ -1,5 +1,5 @@
 import type { FastifyInstance } from 'fastify';
-import type pg from 'pg';
+import type { Client } from '../db/db';
 import { z } from 'zod';
 import { addBusinessDays, policyTemplate, PRIVACY_DAYS, resolveLocation, resolvePrivacy, type Consent, type PrivacyCheck, type PrivacyRequest, type PrivacyRequestKind } from '@kustodia/shared';
 import type { Db, Queryable } from '../db/db';
@@ -25,7 +25,7 @@ export function createPrivacy(db: Db, clock: Clock) {
     id: r.id, borrowerId: r.borrower_id, borrowerName: r.borrower_name, kind: r.kind, detail: r.detail, dueOn: r.due, overdue: !r.closed_at && r.due < clock.now().toISOString().slice(0, 10),
     response: r.response, createdAt: iso(r.created_at)!, closedAt: iso(r.closed_at),
   });
-  const REQUESTS = `SELECT r.*, to_char(r.due_on, 'YYYY-MM-DD') AS due, b.full_name AS borrower_name FROM privacy_requests r JOIN borrowers b ON b.id = r.borrower_id`;
+  const REQUESTS = `SELECT r.*, DATE_FORMAT(r.due_on, '%Y-%m-%d') AS due, b.full_name AS borrower_name FROM privacy_requests r JOIN borrowers b ON b.id = r.borrower_id`;
 
   async function settings(orgId: string) {
     return resolvePrivacy((await db.pool.query('SELECT privacy FROM organizations WHERE id = $1', [orgId])).rows[0].privacy);
@@ -46,7 +46,7 @@ export function createPrivacy(db: Db, clock: Clock) {
   }
   async function ask(o: { orgId: string; borrowerId: string; kind: PrivacyRequestKind; detail: string | null }) {
     const now = clock.now();
-    const open = await db.pool.query('SELECT count(*)::int n FROM privacy_requests WHERE borrower_id = $1 AND closed_at IS NULL', [o.borrowerId]);
+    const open = await db.pool.query('SELECT count(*) n FROM privacy_requests WHERE borrower_id = $1 AND closed_at IS NULL', [o.borrowerId]);
     if (open.rows[0].n >= 5) throw new AppError('CONFLICT', 'Ya tienes varias solicitudes abiertas. Espera la respuesta.');
     const tz = (await db.pool.query('SELECT timezone FROM organizations WHERE id = $1', [o.orgId])).rows[0].timezone;
     const today = new Intl.DateTimeFormat('en-CA', { timeZone: tz }).format(now);
@@ -78,44 +78,48 @@ export function createPrivacy(db: Db, clock: Clock) {
   }
 
   /** Quita lo que identifica a la persona y deja el historial de los activos. No se puede deshacer. */
-  async function anonymize(c: pg.PoolClient, orgId: string, id: string) {
+  async function anonymize(c: Client, orgId: string, id: string) {
     const b = (await c.query('SELECT * FROM borrowers WHERE id = $1 AND org_id = $2 FOR UPDATE', [id, orgId])).rows[0];
     if (!b) throw new AppError('NOT_FOUND', 'Persona no encontrada.');
     if (b.anonymized_at) throw new AppError('CONFLICT', 'Esta persona ya fue anonimizada.');
     if ((await c.query('SELECT 1 FROM loans WHERE borrower_id = $1 AND returned_at IS NULL LIMIT 1', [id])).rowCount) throw new AppError('CONFLICT', 'Tiene activos sin devolver. Recíbelos antes de borrar sus datos.');
     const now = clock.now();
     await c.query(
-      `UPDATE borrowers SET code = 'ANON-' || upper(left(replace(gen_random_uuid()::text, '-', ''), 10)), full_name = 'Persona anonimizada', email = NULL, phone = NULL, group_name = NULL,
+      `UPDATE borrowers SET code = 'ANON-' || upper(left(replace(UUID(), '-', ''), 10)), full_name = 'Persona anonimizada', email = NULL, phone = NULL, group_name = NULL,
               notes = NULL, card_code = NULL, is_active = FALSE, portal_valid_from = $2, anonymized_at = $2 WHERE id = $1`,
       [id, now]
     );
     await c.query('DELETE FROM positions WHERE loan_id IN (SELECT id FROM loans WHERE borrower_id = $1)', [id]);
     await c.query(`UPDATE maintenance SET reason = 'Devuelto dañado' WHERE loan_id IN (SELECT id FROM loans WHERE borrower_id = $1)`, [id]);
     await c.query('UPDATE loans SET signature_out = NULL, person_photo = NULL, notes_out = NULL, notes_in = NULL WHERE borrower_id = $1', [id]);
-    await c.query(`UPDATE requests SET note = NULL, decision_note = NULL, photos = '{}', status = CASE WHEN status IN ('pendiente','aprobada') THEN 'cancelada' ELSE status END WHERE borrower_id = $1`, [id]);
+    await c.query(`UPDATE requests SET note = NULL, decision_note = NULL, photos = '[]', status = CASE WHEN status IN ('pendiente','aprobada') THEN 'cancelada' ELSE status END WHERE borrower_id = $1`, [id]);
     await c.query(`UPDATE reservations SET status = CASE WHEN status = 'activa' THEN 'cancelada' ELSE status END WHERE borrower_id = $1`, [id]);
     await c.query(`UPDATE sanctions SET reason = 'Motivo retirado' WHERE borrower_id = $1`, [id]);
     await c.query('UPDATE consents SET guardian_name = NULL, revoked_at = coalesce(revoked_at, $2) WHERE borrower_id = $1', [id, now]);
     await c.query('UPDATE privacy_requests SET detail = NULL WHERE borrower_id = $1', [id]);
     await c.query('DELETE FROM portal_access WHERE borrower_id = $1', [id]);
     await c.query('DELETE FROM notifications WHERE borrower_id = $1', [id]);
-    await c.query(`DELETE FROM webhook_deliveries d USING webhook_endpoints w WHERE w.id = d.endpoint_id AND w.org_id = $1 AND d.payload->'datos'->'persona'->>'id' = $2`, [orgId, id]);
-    await c.query(`SELECT set_config('kustodia.anonimizar', 'si', true)`);
-    await c.query(
-      `UPDATE audit_log SET data = '{}', ip = CASE WHEN actor_id = $2 THEN NULL ELSE ip END, actor_name = CASE WHEN actor_id = $2 THEN 'Persona anonimizada' ELSE actor_name END
-        WHERE org_id = $1 AND (actor_id = $2 OR entity_id = $2::text OR data->>'borrowerId' = $2::text OR data->>'code' = ANY($3) OR data->>'borrowerCode' = ANY($3))`,
-      [orgId, id, [b.code, b.card_code].filter(Boolean)]
-    );
-    await c.query(`SELECT set_config('kustodia.anonimizar', '', true)`);
+    await c.query(`DELETE d FROM webhook_deliveries d JOIN webhook_endpoints w ON w.id = d.endpoint_id WHERE w.org_id = $1 AND JSON_VALUE(d.payload, '$.datos.persona.id') = $2`, [orgId, id]);
+    // El registro de auditoría solo deja cambiar sus datos a esta conexión y mientras dure esto
+    await c.query(`SET @kustodia_anonimizar = 'si'`);
+    try {
+      await c.query(
+        `UPDATE audit_log SET data = '{}', ip = CASE WHEN actor_id = $2 THEN NULL ELSE ip END, actor_name = CASE WHEN actor_id = $2 THEN 'Persona anonimizada' ELSE actor_name END
+          WHERE org_id = $1 AND (actor_id = $2 OR entity_id = $2 OR JSON_VALUE(data, '$.borrowerId') = $2 OR JSON_VALUE(data, '$.code') = ANY($3) OR JSON_VALUE(data, '$.borrowerCode') = ANY($3))`,
+        [orgId, id, [b.code, b.card_code].filter(Boolean)]
+      );
+    } finally {
+      await c.query('SET @kustodia_anonimizar = NULL');
+    }
   }
 
   async function checks(orgId: string): Promise<PrivacyCheck[]> {
     const p = await settings(orgId);
     const r = (
       await db.pool.query(
-        `SELECT (SELECT count(*) FROM borrowers b WHERE b.org_id = o.id AND b.is_active)::int AS people,
-                (SELECT count(*) FROM borrowers b WHERE b.org_id = o.id AND b.is_active AND ${consentOk('$2')})::int AS consented,
-                (SELECT count(*) FROM privacy_requests q WHERE q.org_id = o.id AND q.closed_at IS NULL AND q.due_on < $3::date)::int AS late FROM organizations o WHERE o.id = $1`,
+        `SELECT CAST((SELECT count(*) FROM borrowers b WHERE b.org_id = o.id AND b.is_active) AS SIGNED) AS people,
+                CAST((SELECT count(*) FROM borrowers b WHERE b.org_id = o.id AND b.is_active AND ${consentOk('$2')}) AS SIGNED) AS consented,
+                CAST((SELECT count(*) FROM privacy_requests q WHERE q.org_id = o.id AND q.closed_at IS NULL AND q.due_on < $3) AS SIGNED) AS late FROM organizations o WHERE o.id = $1`,
         [orgId, p.minVersion, clock.now()]
       )
     ).rows[0];
@@ -132,9 +136,9 @@ export function createPrivacy(db: Db, clock: Clock) {
   /** Tarea diaria de retención. */
   async function purgeImages() {
     await db.pool.query(
-      `UPDATE loans l SET signature_out = NULL, person_photo = NULL FROM organizations o
-        WHERE o.id = l.org_id AND (l.signature_out IS NOT NULL OR l.person_photo IS NOT NULL) AND (o.privacy->>'imageRetentionDays') IS NOT NULL
-          AND l.returned_at < $1::timestamptz - make_interval(days => (o.privacy->>'imageRetentionDays')::int)`,
+      `UPDATE loans l JOIN organizations o ON o.id = l.org_id SET l.signature_out = NULL, l.person_photo = NULL
+        WHERE (l.signature_out IS NOT NULL OR l.person_photo IS NOT NULL) AND (JSON_VALUE(o.privacy, '$.imageRetentionDays')) IS NOT NULL
+          AND l.returned_at < $1 - INTERVAL (CAST((JSON_VALUE(o.privacy, '$.imageRetentionDays')) AS SIGNED)) DAY`,
       [clock.now()]
     );
   }
@@ -149,13 +153,13 @@ export async function privacyRoutes(app: FastifyInstance, { db, clock, privacy }
   // Público: la política debe poder leerse sin cuenta
   app.get('/public/privacy/:slug', { config: { rateLimit: { max: 60, timeWindow: '1 minute' } } }, async (req) => {
     const { slug } = z.object({ slug: z.string().max(80) }).parse(req.params);
-    const r = (await db.pool.query('SELECT o.name, p.version, p.text, p.published_at FROM organizations o JOIN LATERAL (SELECT * FROM privacy_policies WHERE org_id = o.id ORDER BY version DESC LIMIT 1) p ON TRUE WHERE o.slug = $1 AND o.is_active', [slug])).rows[0];
+    const r = (await db.pool.query('SELECT o.name, p.version, p.text, p.published_at FROM organizations o JOIN privacy_policies p ON p.org_id = o.id AND p.version = (SELECT max(version) FROM privacy_policies WHERE org_id = o.id) WHERE o.slug = $1 AND o.is_active', [slug])).rows[0];
     if (!r) throw new AppError('NOT_FOUND', 'Esta organización no ha publicado su política de datos.');
     return { orgName: r.name, version: r.version, text: r.text, publishedAt: iso(r.published_at) };
   });
 
   app.get('/privacy', manage, async (req) => {
-    const o = (await db.pool.query('SELECT name, slug, location, timezone, (SELECT count(*) FROM trackers t WHERE t.org_id = o.id)::int AS trackers FROM organizations o WHERE id = $1', [req.user.orgId])).rows[0];
+    const o = (await db.pool.query('SELECT name, slug, location, timezone, CAST((SELECT count(*) FROM trackers t WHERE t.org_id = o.id) AS SIGNED) AS trackers FROM organizations o WHERE id = $1', [req.user.orgId])).rows[0];
     const s = await privacy.settings(req.user.orgId);
     const current = (await db.pool.query('SELECT text FROM privacy_policies WHERE org_id = $1 ORDER BY version DESC LIMIT 1', [req.user.orgId])).rows[0];
     const draft = policyTemplate({ ...s, orgName: o.name, location: o.trackers > 0 || resolveLocation(o.location).captureOnLoan, date: localDate(clock.now(), o.timezone) });
@@ -168,7 +172,7 @@ export async function privacyRoutes(app: FastifyInstance, { db, clock, privacy }
       .partial()
       .parse(req.body);
     if (patch.requireConsent && !(await privacy.settings(req.user.orgId)).version) throw new AppError('CONFLICT', 'Publica primero la política de datos.');
-    return resolvePrivacy((await db.pool.query('UPDATE organizations SET privacy = privacy || $2 WHERE id = $1 RETURNING privacy', [req.user.orgId, patch])).rows[0].privacy);
+    return resolvePrivacy((await db.pool.query('UPDATE organizations SET privacy = JSON_MERGE_PATCH(privacy, $2) WHERE id = $1 RETURNING privacy', [req.user.orgId, patch])).rows[0].privacy);
   });
   app.post('/privacy/policy', manage, async (req, reply) => {
     const { text, renew } = z.object({ text: z.string().trim().min(200).max(30_000), renew: z.boolean().default(false) }).parse(req.body);
@@ -178,7 +182,7 @@ export async function privacyRoutes(app: FastifyInstance, { db, clock, privacy }
       const p = resolvePrivacy((await c.query('SELECT privacy FROM organizations WHERE id = $1 FOR UPDATE', [req.user.orgId])).rows[0].privacy);
       const v = p.version + 1;
       await c.query('INSERT INTO privacy_policies (org_id, version, text, published_by, published_at) VALUES ($1,$2,$3,$4,$5)', [req.user.orgId, v, text, req.user.sub, now]);
-      await c.query('UPDATE organizations SET privacy = privacy || $2 WHERE id = $1', [req.user.orgId, { version: v, publishedAt: now.toISOString(), minVersion: renew ? v : p.minVersion }]);
+      await c.query('UPDATE organizations SET privacy = JSON_MERGE_PATCH(privacy, $2) WHERE id = $1', [req.user.orgId, { version: v, publishedAt: now.toISOString(), minVersion: renew ? v : p.minVersion }]);
       return v;
     });
     reply.code(201);

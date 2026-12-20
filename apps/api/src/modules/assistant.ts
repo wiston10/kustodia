@@ -42,11 +42,14 @@ export async function assistantRoutes(app: FastifyInstance, { db, clock, insight
 
     // Se cuenta antes de preguntar: varias a la vez no se saltan el tope
     const day = dayOf(o.timezone);
-    const counted = await db.pool.query(
-      `INSERT INTO assistant_usage (org_id, day, questions) VALUES ($1, $2, 1)
-       ON CONFLICT (org_id, day) DO UPDATE SET questions = assistant_usage.questions + 1 WHERE assistant_usage.questions < $3`,
-      [orgId, day, assistant.dailyLimit]
-    );
+    const count = () =>
+      db.pool.query('UPDATE assistant_usage SET questions = questions + 1 WHERE org_id = $1 AND day = $2 AND questions < $3', [orgId, day, assistant.dailyLimit]);
+    // Primero suma; si aún no hay fila del día, la crea; si otra pregunta la creó al mismo tiempo, vuelve a sumar
+    let counted = await count();
+    if (!counted.rowCount && assistant.dailyLimit > 0) {
+      counted = await db.pool.query('INSERT IGNORE INTO assistant_usage (org_id, day, questions) VALUES ($1, $2, 1)', [orgId, day]);
+      if (!counted.rowCount) counted = await count();
+    }
     if (!counted.rowCount) throw new AppError('CONFLICT', 'Llegaron al tope de preguntas de hoy. Mañana se reinicia.');
     const today = new Intl.DateTimeFormat('es-CO', { dateStyle: 'full', timeStyle: 'short', timeZone: o.timezone }).format(clock.now());
     const a = await assistant.engine({ turns, data, orgName: o.name, today });

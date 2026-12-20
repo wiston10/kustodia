@@ -13,8 +13,8 @@ export async function expirePlans(q: Queryable, now: Date, orgId?: string): Prom
     `UPDATE organizations
         SET plan = 'gratis', asset_limit = $2, billing_status = 'ninguna', billing_provider = NULL, plan_until = NULL
       WHERE plan_until IS NOT NULL
-        AND CASE WHEN billing_status = 'activa' THEN plan_until <= $3::timestamptz ELSE plan_until <= $1::timestamptz END
-        AND ($4::uuid IS NULL OR id = $4)`,
+        AND CASE WHEN billing_status = 'activa' THEN plan_until <= $3 ELSE plan_until <= $1 END
+        AND ($4 IS NULL OR id = $4)`,
     [now, PLAN_ASSET_LIMITS.gratis, new Date(now.getTime() - GRACE_DAYS * DAY_MS), orgId ?? null]
   );
   return rowCount ?? 0;
@@ -35,5 +35,5 @@ export async function assertAssetCapacity(c: Queryable, orgId: string, adding: n
 }
 
 export async function countAssets(q: Queryable, orgId: string): Promise<number> {
-  return (await q.query(`SELECT count(*)::int n FROM assets WHERE org_id = $1 AND status <> 'baja'`, [orgId])).rows[0].n;
+  return (await q.query(`SELECT count(*) n FROM assets WHERE org_id = $1 AND status <> 'baja'`, [orgId])).rows[0].n;
 }

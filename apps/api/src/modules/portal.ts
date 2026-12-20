@@ -71,7 +71,7 @@ export async function portalRoutes(app: FastifyInstance, { db, clock, messenger,
     const b = (await db.pool.query('SELECT id, full_name, email FROM borrowers WHERE org_id = $1 AND code = $2 AND is_active AND email IS NOT NULL', [o.id, body.document])).rows[0];
     if (!b) return reply;
     const now = clock.now();
-    const recent = await db.pool.query(`SELECT count(*)::int n FROM portal_access WHERE borrower_id = $1 AND kind = 'codigo' AND created_at > $2`, [b.id, new Date(now.getTime() - 3_600_000)]);
+    const recent = await db.pool.query(`SELECT count(*) n FROM portal_access WHERE borrower_id = $1 AND kind = 'codigo' AND created_at > $2`, [b.id, new Date(now.getTime() - 3_600_000)]);
     if (recent.rows[0].n >= 5) return reply;
     const code = String(randomInt(0, 1_000_000)).padStart(6, '0');
     await db.pool.query(
@@ -113,7 +113,7 @@ export async function portalRoutes(app: FastifyInstance, { db, clock, messenger,
     const { rows } = await db.pool.query(
       `UPDATE portal_access p SET used_at = $2 FROM borrowers b JOIN organizations o ON o.id = b.org_id
         WHERE b.id = p.borrower_id AND p.kind = 'enlace' AND p.secret_hash = $1 AND p.used_at IS NULL AND p.expires_at > $2
-          AND b.is_active AND o.is_active AND (o.portal->>'enabled')::boolean
+          AND b.is_active AND o.is_active AND (JSON_VALUE(o.portal, '$.enabled') = 'true')
        RETURNING b.id, b.org_id, b.full_name`,
       [sha(token), clock.now()]
     );
@@ -127,7 +127,7 @@ export async function portalRoutes(app: FastifyInstance, { db, clock, messenger,
     const now = clock.now();
     const [person, loans, reservations, requests] = await Promise.all([
       db.pool.query(
-        `SELECT b.*, o.name AS org_name, (SELECT max(coalesce(s.ends_at, 'infinity'::timestamptz)) FROM sanctions s WHERE s.borrower_id = b.id AND s.kind = 'bloqueo'
+        `SELECT b.*, o.name AS org_name, (SELECT max(coalesce(s.ends_at, '9999-12-31 23:59:59')) FROM sanctions s WHERE s.borrower_id = b.id AND s.kind = 'bloqueo'
             AND s.lifted_at IS NULL AND s.starts_at <= $2 AND (s.ends_at IS NULL OR s.ends_at > $2)) AS blocked_until
            FROM borrowers b JOIN organizations o ON o.id = b.org_id WHERE b.id = $1`,
         [id, now]
@@ -145,7 +145,7 @@ export async function portalRoutes(app: FastifyInstance, { db, clock, messenger,
     return {
       privacy: { version: policy.version, consented: (await privacy.consents(id, policy.minVersion)).some((c) => c.valid), requests: await privacy.requestsOf(id) },
       orgName: b.org_name,
-      person: { fullName: b.full_name, code: b.code, groupName: b.group_name, blockedUntil: b.blocked_until ? (b.blocked_until === Infinity ? '9999-12-31T23:59:59.000Z' : iso(b.blocked_until)) : null },
+      person: { fullName: b.full_name, code: b.code, groupName: b.group_name, blockedUntil: b.blocked_until ? (new Date(b.blocked_until).getUTCFullYear() === 9999 ? '9999-12-31T23:59:59.000Z' : iso(b.blocked_until)) : null },
       loans: loans.rows.map((r) => toLoan(r, now)).map(({ id, assetName, assetCode, checkedOutAt, dueAt, isOverdue }) => ({ id, assetName, assetCode, checkedOutAt, dueAt, isOverdue })),
       reservations: reservations.rows.map((r) => ({ id: r.id, assetName: r.assetName, startsAt: iso(r.starts_at), endsAt: iso(r.ends_at) })),
       requests: requests.rows.map((r) => ({
@@ -175,7 +175,7 @@ export async function portalRoutes(app: FastifyInstance, { db, clock, messenger,
     const { rows } = await db.pool.query(
       `SELECT a.id, a.code, a.name, a.status, c.name AS "categoryName", s.name AS "siteName", coalesce(c.requires_approval, false) AS "requiresApproval"
          FROM assets a LEFT JOIN asset_categories c ON c.id = a.category_id LEFT JOIN sites s ON s.id = a.site_id
-        WHERE a.org_id = $1 AND a.status <> 'baja' AND ($2 = '' OR a.name ILIKE '%' || $2 || '%' OR a.code ILIKE '%' || $2 || '%' OR c.name ILIKE '%' || $2 || '%')
+        WHERE a.org_id = $1 AND a.status <> 'baja' AND ($2 = '' OR a.name LIKE '%' || $2 || '%' OR a.code LIKE '%' || $2 || '%' OR c.name LIKE '%' || $2 || '%')
         ORDER BY (a.status = 'disponible') DESC, a.name LIMIT 60`,
       [req.user.orgId, search]
     );
@@ -247,7 +247,7 @@ export async function portalRoutes(app: FastifyInstance, { db, clock, messenger,
   });
   app.patch('/portal/settings', { preHandler: app.requireAuth(ROLES.manage) }, async (req) => {
     const patch = z.object({ enabled: z.boolean(), autoApprove: z.boolean() }).partial().parse(req.body);
-    const o = (await db.pool.query('UPDATE organizations SET portal = portal || $2 WHERE id = $1 RETURNING portal', [req.user.orgId, patch])).rows[0];
+    const o = (await db.pool.query('UPDATE organizations SET portal = JSON_MERGE_PATCH(portal, $2) WHERE id = $1 RETURNING portal', [req.user.orgId, patch])).rows[0];
     return resolvePortal(o.portal);
   });
 

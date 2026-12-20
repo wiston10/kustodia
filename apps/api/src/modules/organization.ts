@@ -97,7 +97,7 @@ export async function organizationRoutes(app: FastifyInstance, { db, bcryptRound
     if (body.siteId) await resolveSite(db.pool, ctxOf(req), body.siteId);
     const { rows } = await db.pool.query(
       `UPDATE users SET name = coalesce($3, name), role = coalesce($4, role), is_active = coalesce($5, is_active),
-              site_id = CASE WHEN $6 THEN $7::uuid ELSE site_id END
+              site_id = CASE WHEN $6 THEN $7 ELSE site_id END
         WHERE id = $1 AND org_id = $2 RETURNING *`,
       [id, req.user.orgId, body.name ?? null, body.role ?? null, body.isActive ?? null, body.siteId !== undefined, body.siteId ?? null]
     );

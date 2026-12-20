@@ -2,8 +2,8 @@ import { isOverdue, resolveBranding, resolvePolicy } from '@kustodia/shared';
 import type { Asset, AssetCategory, Borrower, Loan, MaintenanceRecord, Organization, Payment, Reservation, Sanction, Site, Transfer, User } from '@kustodia/shared';
 
 type Row = Record<string, any>;
-// Postgres 'infinity' llega como Infinity: se representa como una fecha muy lejana (bloqueo indefinido).
-const iso = (v: unknown) => (v === Infinity ? '9999-12-31T23:59:59.000Z' : v ? new Date(v as string).toISOString() : null);
+// Un bloqueo indefinido se guarda como 9999-12-31.
+const iso = (v: unknown) => (v ? new Date(v as string).toISOString() : null);
 const num = (v: unknown) => (v === null || v === undefined ? null : Number(v));
 
 export const toOrg = (r: Row): Organization => ({

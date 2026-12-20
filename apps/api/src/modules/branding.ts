@@ -40,7 +40,7 @@ export async function brandingRoutes(app: FastifyInstance, { db }: { db: Db }) {
   app.patch('/branding', { preHandler: app.requireAuth(ROLES.manage) }, async (req) => {
     const patch = body.parse(req.body);
     if (!Object.keys(patch).length) throw new AppError('BAD_REQUEST', 'No hay nada que cambiar.');
-    const { rows } = await db.pool.query('UPDATE organizations SET branding = branding || $2 WHERE id = $1 RETURNING branding', [req.user.orgId, patch]);
+    const { rows } = await db.pool.query('UPDATE organizations SET branding = JSON_MERGE_PATCH(branding, $2) WHERE id = $1 RETURNING branding', [req.user.orgId, patch]);
     return resolveBranding(rows[0].branding);
   });
 }

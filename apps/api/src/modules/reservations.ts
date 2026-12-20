@@ -1,5 +1,5 @@
 import type { FastifyInstance } from 'fastify';
-import type pg from 'pg';
+import type { Client } from '../db/db';
 import { z } from 'zod';
 import type { Db } from '../db/db';
 import type { Clock } from '../lib/clock';
@@ -13,7 +13,7 @@ const RES_SELECT = `SELECT r.*, a.name AS asset_name, a.code AS asset_code, b.fu
   FROM reservations r JOIN assets a ON a.id = r.asset_id JOIN borrowers b ON b.id = r.borrower_id`;
 
 /** Reserva un activo dentro de una transacción, si está libre en ese horario. */
-export async function createReservation(c: pg.PoolClient, ctx: Ctx, clock: Clock, body: { assetId: string; borrowerId: string; startsAt: Date; endsAt: Date }) {
+export async function createReservation(c: Client, ctx: Ctx, clock: Clock, body: { assetId: string; borrowerId: string; startsAt: Date; endsAt: Date }) {
   const { startsAt, endsAt } = body;
   if (endsAt <= startsAt) throw new AppError('BAD_REQUEST', 'La reserva debe terminar después de empezar.');
   if (endsAt <= clock.now()) throw new AppError('BAD_REQUEST', 'La reserva ya habría terminado.');
@@ -83,7 +83,7 @@ export async function reservationRoutes(app: FastifyInstance, { db, clock }: { d
     const to = new Date(q.to);
     if (to <= from || to.getTime() - from.getTime() > 62 * 86_400_000) throw new AppError('BAD_REQUEST', 'El rango debe ser de máximo 62 días.');
     const params = [req.user.orgId, from, to, q.assetId ?? null, q.categoryId ?? null];
-    const filter = 'AND ($4::uuid IS NULL OR a.id = $4) AND ($5::uuid IS NULL OR a.category_id = $5)';
+    const filter = 'AND ($4 IS NULL OR a.id = $4) AND ($5 IS NULL OR a.category_id = $5)';
     const [res, loans] = await Promise.all([
       db.pool.query(
         `${RES_SELECT} WHERE r.org_id = $1 AND r.status <> 'cancelada' AND r.starts_at < $3 AND r.ends_at > $2 ${filter} ORDER BY r.starts_at LIMIT 2000`,
@@ -92,7 +92,7 @@ export async function reservationRoutes(app: FastifyInstance, { db, clock }: { d
       // Un préstamo vencido sigue ocupando el activo hasta que vuelve.
       db.pool.query(
         `${LOAN_SELECT} WHERE l.org_id = $1 AND l.checked_out_at < $3
-           AND coalesce(l.returned_at, greatest(l.due_at, $6::timestamptz)) > $2 ${filter} ORDER BY l.checked_out_at LIMIT 2000`,
+           AND coalesce(l.returned_at, greatest(l.due_at, $6)) > $2 ${filter} ORDER BY l.checked_out_at LIMIT 2000`,
         [...params, clock.now()]
       ),
     ]);
