@@ -1,7 +1,7 @@
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import pg from 'pg';
-import { buildApp } from '../src/app';
+import { buildApp, type AppDeps } from '../src/app';
 import { createDb } from '../src/db/db';
 import { migrate } from '../src/db/migrate';
 
@@ -22,7 +22,7 @@ export function testClock(start = new Date('2026-12-16T15:00:00Z')) {
   };
 }
 
-export async function setupTestApp(clock = testClock(), extra: { requireDynamicCode?: boolean } = {}) {
+export async function setupTestApp(clock = testClock(), extra: Partial<Omit<AppDeps, 'db' | 'clock'>> = {}) {
   if (!ADMIN_URL) throw new Error('Define TEST_DATABASE_URL para correr los tests de la API');
   const name = `kustodia_test_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
   const admin = new pg.Client({ connectionString: ADMIN_URL });
@@ -40,7 +40,8 @@ export async function setupTestApp(clock = testClock(), extra: { requireDynamicC
     bcryptRounds: 4,
     loginMaxAttempts: 3,
     clock,
-    requireDynamicCode: extra.requireDynamicCode ?? false,
+    requireDynamicCode: false,
+    ...extra,
   });
 
   async function teardown() {
@@ -53,11 +54,11 @@ export async function setupTestApp(clock = testClock(), extra: { requireDynamicC
   }
 
   type Method = 'GET' | 'POST' | 'PATCH' | 'DELETE';
-  const call = async (method: Method, url: string, token?: string, payload?: unknown) => {
+  const call = async (method: Method, url: string, token?: string, payload?: unknown, headers: Record<string, string> = {}) => {
     const res = await app.inject({
       method,
       url: `/api/v1${url}`,
-      headers: token ? { authorization: `Bearer ${token}` } : {},
+      headers: { ...headers, ...(token ? { authorization: `Bearer ${token}` } : {}) },
       ...(payload !== undefined ? { payload: payload as object } : {}),
     });
     return { status: res.statusCode, body: res.body ? res.json() : null };

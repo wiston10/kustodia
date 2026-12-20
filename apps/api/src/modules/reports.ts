@@ -1,0 +1,164 @@
+import type { FastifyInstance } from 'fastify';
+import { z } from 'zod';
+import { auditLabel, LOSS_KINDS, REPORT_LABEL, REPORT_TYPES, resolvePolicy, RETIRE_LABEL, type Metrics, type ReportType, type RetireKind } from '@kustodia/shared';
+import type { Db } from '../db/db';
+import type { Clock } from '../lib/clock';
+import { toPdf, toXlsx, type Column, type TableDoc } from '../lib/documents';
+import { AppError } from '../lib/errors';
+import { ROLES } from '../plugins/auth';
+
+const DAY = 86_400_000;
+const MAX_ROWS = { xlsx: 20_000, pdf: 3_000 };
+
+const rangeQuery = z.object({
+  days: z.coerce.number().int().min(1).max(1100).default(90),
+  siteId: z.string().uuid().optional(),
+});
+
+const STATUS: Record<string, string> = { disponible: 'Disponible', prestado: 'Prestado', mantenimiento: 'Mantenimiento', traslado: 'En traslado', baja: 'De baja' };
+const CONDITION: Record<string, string> = { bueno: 'Bueno', regular: 'Regular', danado: 'Dañado' };
+
+export async function reportRoutes(app: FastifyInstance, { db, clock }: { db: Db; clock: Clock }) {
+  const orgOf = async (orgId: string) => {
+    const o = (await db.pool.query('SELECT name, timezone, policy FROM organizations WHERE id = $1', [orgId])).rows[0];
+    return { name: o.name as string, tz: o.timezone as string, grace: resolvePolicy(o.policy).graceMinutes };
+  };
+
+  app.get('/metrics', { preHandler: app.requireAuth(ROLES.read) }, async (req): Promise<Metrics> => {
+    const { days, siteId } = rangeQuery.parse(req.query);
+    const orgId = req.user.orgId;
+    const org = await orgOf(orgId);
+    const now = clock.now();
+    const from = new Date(now.getTime() - days * DAY);
+    const bucket = days <= 31 ? 'day' : days <= 190 ? 'week' : 'month';
+    // Un préstamo cuenta como tarde si pasó la gracia, lo hayan devuelto ya o no.
+    const base = `
+      WITH l AS (
+        SELECT l.*, a.category_id, a.code, a.name AS asset_name,
+               coalesce(l.returned_at, $3) > l.due_at + make_interval(mins => $5) AS late
+          FROM loans l JOIN assets a ON a.id = l.asset_id
+         WHERE l.org_id = $1 AND l.checked_out_at >= $2 AND l.checked_out_at <= $3 AND ($4::uuid IS NULL OR l.site_id = $4))`;
+    const p = [orgId, from, now, siteId ?? null, org.grace];
+    const [totals, periods, top, cats, sites, maint, losses] = await Promise.all([
+      db.pool.query(
+        `${base} SELECT count(*)::int loans, count(*) FILTER (WHERE late)::int late,
+                avg(extract(epoch FROM returned_at - checked_out_at) / 3600) FILTER (WHERE returned_at IS NOT NULL)::float hours FROM l`, p),
+      db.pool.query(
+        `${base} SELECT to_char(g, 'YYYY-MM-DD') AS start, count(l.id)::int loans, count(l.id) FILTER (WHERE l.late)::int late
+           FROM generate_series(date_trunc('${bucket}', $2::timestamptz AT TIME ZONE $6), $3::timestamptz AT TIME ZONE $6, '1 ${bucket}') g
+           LEFT JOIN l ON date_trunc('${bucket}', l.checked_out_at AT TIME ZONE $6) = g GROUP BY g ORDER BY g`, [...p, org.tz]),
+      db.pool.query(
+        `${base} SELECT asset_id AS id, code, asset_name AS name, count(*)::int loans,
+                round(sum(extract(epoch FROM coalesce(returned_at, $3) - checked_out_at)) / 3600)::int hours
+           FROM l GROUP BY 1,2,3 ORDER BY loans DESC, hours DESC, code LIMIT 10`, p),
+      db.pool.query(
+        `${base} SELECT coalesce(c.name, 'Sin categoría') AS name, count(*)::int loans, count(*) FILTER (WHERE late)::int late
+           FROM l LEFT JOIN asset_categories c ON c.id = l.category_id GROUP BY 1 ORDER BY 2 DESC, 1 LIMIT 10`, p),
+      db.pool.query(
+        `${base} SELECT s.id, s.name, (SELECT count(*)::int FROM assets a WHERE a.site_id = s.id AND a.status <> 'baja') AS assets,
+                count(l.id)::int loans, count(l.id) FILTER (WHERE l.late)::int late
+           FROM sites s LEFT JOIN l ON l.site_id = s.id
+          WHERE s.org_id = $1 AND ($4::uuid IS NULL OR s.id = $4) GROUP BY s.id ORDER BY loans DESC, s.name`, p),
+      db.pool.query(
+        `SELECT coalesce(sum(m.cost), 0)::float cost FROM maintenance m JOIN assets a ON a.id = m.asset_id
+          WHERE m.org_id = $1 AND m.closed_at >= $2 AND m.closed_at <= $3 AND ($4::uuid IS NULL OR a.site_id = $4)`, p.slice(0, 4)),
+      db.pool.query(
+        `SELECT id, code, name, retire_kind AS kind, value::float AS value, retired_at AS at FROM assets
+          WHERE org_id = $1 AND status = 'baja' AND retire_kind = ANY($5) AND retired_at >= $2 AND retired_at <= $3 AND ($4::uuid IS NULL OR site_id = $4)
+          ORDER BY retired_at DESC`, [...p.slice(0, 4), LOSS_KINDS]),
+    ]);
+    const t = totals.rows[0];
+    return {
+      from: from.toISOString(),
+      to: now.toISOString(),
+      bucket,
+      totals: {
+        loans: t.loans, late: t.late, avgHours: t.hours, maintenanceCost: maint.rows[0].cost,
+        losses: losses.rows.length, lossValue: losses.rows.reduce((s, r) => s + (r.value ?? 0), 0),
+      },
+      periods: periods.rows,
+      topAssets: top.rows,
+      categories: cats.rows,
+      sites: sites.rows,
+      losses: losses.rows.slice(0, 50).map((r) => ({ ...r, at: r.at.toISOString() })),
+    };
+  });
+
+  async function build(type: ReportType, orgId: string, days: number, siteId: string | undefined, limit: number): Promise<TableDoc> {
+    const org = await orgOf(orgId);
+    const now = clock.now();
+    const from = new Date(now.getTime() - days * DAY);
+    const fmt = new Intl.DateTimeFormat('es-CO', { dateStyle: 'short', timeStyle: 'short', timeZone: org.tz });
+    const when = (d: Date | null) => (d ? fmt.format(d).replace(/\s/g, ' ') : null);
+    const site = siteId ?? null;
+    const query = async (sql: string, params: unknown[]) => (await db.pool.query(`${sql} LIMIT ${limit + 1}`, params)).rows;
+    let columns: Column[];
+    let rows: any[];
+    let map: (r: any) => Array<string | number | null>;
+    let ranged = true;
+
+    if (type === 'inventario') {
+      ranged = false;
+      columns = [
+        { label: 'Código', width: 8 }, { label: 'Nombre', width: 16 }, { label: 'Categoría', width: 10 }, { label: 'Sede', width: 10 }, { label: 'Ubicación', width: 10 },
+        { label: 'Marca y modelo', width: 11 }, { label: 'Serial', width: 9 }, { label: 'Estado', width: 10 }, { label: 'Condición', width: 7 }, { label: 'Valor', width: 8, kind: 'money' }, { label: 'Lo tiene', width: 12 },
+      ];
+      rows = await query(
+        `SELECT a.*, a.value::float AS val, c.name AS cat, s.name AS site, b.full_name AS holder FROM assets a
+           LEFT JOIN asset_categories c ON c.id = a.category_id LEFT JOIN sites s ON s.id = a.site_id
+           LEFT JOIN loans l ON l.asset_id = a.id AND l.returned_at IS NULL LEFT JOIN borrowers b ON b.id = l.borrower_id
+          WHERE a.org_id = $1 AND ($2::uuid IS NULL OR a.site_id = $2) ORDER BY a.code`, [orgId, site]);
+      map = (r) => [r.code, r.name, r.cat, r.site, r.location, [r.brand, r.model].filter(Boolean).join(' '), r.serial,
+        r.status === 'baja' && r.retire_kind ? `De baja: ${RETIRE_LABEL[r.retire_kind as RetireKind]}` : STATUS[r.status], CONDITION[r.condition], r.val, r.holder];
+    } else if (type === 'prestamos' || type === 'vencidos') {
+      ranged = type === 'prestamos';
+      columns = [
+        { label: 'Activo', width: 14 }, { label: 'Código', width: 8 }, { label: 'Persona', width: 14 }, { label: 'Documento', width: 9 }, { label: 'Teléfono', width: 9 }, { label: 'Sede', width: 9 },
+        { label: 'Entregado', width: 10 }, { label: 'Vence', width: 10 }, { label: 'Devuelto', width: 10 }, { label: 'Situación', width: 9 },
+      ];
+      rows = await query(
+        `SELECT l.*, a.name, a.code, b.full_name, b.code AS bcode, b.phone, s.name AS site,
+                coalesce(l.returned_at, $4) > l.due_at + make_interval(mins => $5) AS late
+           FROM loans l JOIN assets a ON a.id = l.asset_id JOIN borrowers b ON b.id = l.borrower_id LEFT JOIN sites s ON s.id = l.site_id
+          WHERE l.org_id = $1 AND ($2::uuid IS NULL OR l.site_id = $2)
+            AND ${ranged ? 'l.checked_out_at >= $3' : 'l.returned_at IS NULL AND l.due_at < $4 AND $3::timestamptz IS NOT NULL'}
+          ORDER BY ${ranged ? 'l.checked_out_at DESC' : 'l.due_at'}`, [orgId, site, from, now, org.grace]);
+      map = (r) => [r.name, r.code, r.full_name, r.bcode, r.phone, r.site, when(r.checked_out_at), when(r.due_at), when(r.returned_at),
+        r.returned_at ? (r.late ? 'Devuelto tarde' : 'A tiempo') : r.due_at < now ? 'Vencido' : 'En uso'];
+    } else if (type === 'mantenimiento') {
+      columns = [
+        { label: 'Activo', width: 13 }, { label: 'Código', width: 8 }, { label: 'Tipo', width: 8 }, { label: 'Motivo', width: 18 }, { label: 'Taller', width: 10 },
+        { label: 'Entró', width: 10 }, { label: 'Salió', width: 10 }, { label: 'Qué se hizo', width: 18 }, { label: 'Costo', width: 8, kind: 'money' },
+      ];
+      rows = await query(
+        `SELECT m.*, m.cost::float AS cost, a.name, a.code FROM maintenance m JOIN assets a ON a.id = m.asset_id
+          WHERE m.org_id = $1 AND ($2::uuid IS NULL OR a.site_id = $2) AND (m.opened_at >= $3 OR m.closed_at IS NULL OR m.closed_at >= $3) ORDER BY m.opened_at DESC`, [orgId, site, from]);
+      map = (r) => [r.name, r.code, r.kind === 'preventivo' ? 'Preventivo' : 'Correctivo', r.reason, r.provider, when(r.opened_at), when(r.closed_at) ?? 'En curso', r.resolution, r.cost];
+    } else {
+      columns = [{ label: 'Fecha', width: 10 }, { label: 'Quién', width: 14 }, { label: 'Qué hizo', width: 18 }, { label: 'Detalle', width: 36 }, { label: 'IP', width: 10 }];
+      rows = await query('SELECT * FROM audit_log WHERE org_id = $1 AND at >= $2 ORDER BY id DESC', [orgId, from]);
+      map = (r) => [when(r.at), r.actor_name, auditLabel(r.action), Object.entries(r.data).map(([k, v]) => `${k}: ${typeof v === 'object' ? JSON.stringify(v) : v}`).join(' · ').slice(0, 500), r.ip];
+    }
+    const cut = rows.length > limit;
+    const siteName = siteId && type !== 'auditoria' ? (await db.pool.query('SELECT name FROM sites WHERE id = $1 AND org_id = $2', [siteId, orgId])).rows[0]?.name : null;
+    return {
+      title: `${REPORT_LABEL[type]} · ${org.name}`,
+      subtitle: [siteName, ranged ? `Últimos ${days} días` : null, `Generado el ${when(now)}`, cut ? `Se muestran las primeras ${limit} filas: usa un periodo más corto o una sede` : null].filter(Boolean).join(' · '),
+      columns,
+      rows: rows.slice(0, limit).map(map),
+    };
+  }
+
+  app.get('/reports/:type', { preHandler: app.requireAuth(ROLES.read), config: { rateLimit: { max: 20, timeWindow: '1 minute' } } }, async (req, reply) => {
+    const { type } = z.object({ type: z.enum(REPORT_TYPES) }).parse(req.params);
+    const q = rangeQuery.extend({ format: z.enum(['xlsx', 'pdf']).default('xlsx') }).parse(req.query);
+    if (type === 'auditoria' && !ROLES.manage.includes(req.user.role)) throw new AppError('FORBIDDEN', 'Solo administradores pueden ver la auditoría.');
+    const doc = await build(type, req.user.orgId, q.days, q.siteId, MAX_ROWS[q.format]);
+    const file = q.format === 'xlsx' ? await toXlsx(doc) : await toPdf(doc);
+    return reply
+      .header('content-type', q.format === 'xlsx' ? 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' : 'application/pdf')
+      .header('content-disposition', `attachment; filename="kustodia-${type}.${q.format}"`)
+      .header('cache-control', 'no-store')
+      .send(file);
+  });
+}

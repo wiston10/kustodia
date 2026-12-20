@@ -1,5 +1,5 @@
-import { isOverdue, resolvePolicy } from '@kustodia/shared';
-import type { Asset, AssetCategory, Borrower, Loan, MaintenanceRecord, Organization, Reservation, Sanction, User } from '@kustodia/shared';
+import { isOverdue, resolveBranding, resolvePolicy } from '@kustodia/shared';
+import type { Asset, AssetCategory, Borrower, Loan, MaintenanceRecord, Organization, Payment, Reservation, Sanction, Site, Transfer, User } from '@kustodia/shared';
 
 type Row = Record<string, any>;
 // Postgres 'infinity' llega como Infinity: se representa como una fecha muy lejana (bloqueo indefinido).
@@ -14,6 +14,20 @@ export const toOrg = (r: Row): Organization => ({
   plan: r.plan,
   assetLimit: r.asset_limit,
   policy: resolvePolicy(r.policy),
+  billing: { status: r.billing_status, provider: r.billing_provider, until: iso(r.plan_until), trialUsed: r.trial_used },
+  branding: resolveBranding(r.branding),
+});
+
+export const toPayment = (r: Row): Payment => ({
+  id: r.id,
+  provider: r.provider,
+  reference: r.reference,
+  plan: r.plan,
+  months: r.months,
+  amountCop: r.amount_cop,
+  status: r.status,
+  createdAt: iso(r.created_at)!,
+  paidAt: iso(r.paid_at),
 });
 
 export const toUser = (r: Row): User => ({
@@ -23,6 +37,29 @@ export const toUser = (r: Row): User => ({
   name: r.name,
   role: r.role,
   isActive: r.is_active,
+  siteId: r.site_id,
+});
+
+export const toSite = (r: Row): Site => ({
+  id: r.id,
+  name: r.name,
+  address: r.address,
+  isActive: r.is_active,
+  ...(r.assets !== undefined ? { assets: r.assets } : {}),
+});
+
+export const toTransfer = (r: Row): Transfer => ({
+  id: r.id,
+  fromSiteId: r.from_site_id,
+  fromName: r.from_name,
+  toSiteId: r.to_site_id,
+  toName: r.to_name,
+  status: r.status,
+  notes: r.notes,
+  createdAt: iso(r.created_at)!,
+  createdByName: r.created_by_name,
+  closedAt: iso(r.closed_at),
+  items: (r.items ?? []).map((i: Row) => ({ ...i, receivedAt: iso(i.receivedAt) })),
 });
 
 export const toCategory = (r: Row): AssetCategory => ({
@@ -30,6 +67,9 @@ export const toCategory = (r: Row): AssetCategory => ({
   name: r.name,
   defaultLoanHours: r.default_loan_hours,
   requiresPhotos: r.requires_photos,
+  requiresSignature: r.requires_signature,
+  requiresPersonPhoto: r.requires_person_photo,
+  requiresApproval: r.requires_approval,
 });
 
 export const toAsset = (r: Row): Asset => ({
@@ -42,6 +82,8 @@ export const toAsset = (r: Row): Asset => ({
   model: r.model,
   serial: r.serial,
   location: r.location,
+  siteId: r.site_id,
+  siteName: r.site_name ?? null,
   status: r.status,
   condition: r.condition,
   value: num(r.value),
@@ -57,6 +99,7 @@ export const toBorrower = (r: Row): Borrower => ({
   email: r.email,
   phone: r.phone,
   groupName: r.group_name,
+  cardCode: r.card_code,
   isActive: r.is_active,
   notes: r.notes,
   blockedUntil: iso(r.blocked_until),
@@ -78,6 +121,9 @@ export const toLoan = (r: Row, now = new Date()): Loan => ({
   conditionIn: r.condition_in,
   photosOut: r.photos_out ?? [],
   photosIn: r.photos_in ?? [],
+  damages: r.damages ?? [],
+  hasSignature: r.has_signature ?? false,
+  ...(r.signature_out !== undefined ? { signatureOut: r.signature_out, personPhoto: r.person_photo } : {}),
   notesOut: r.notes_out,
   notesIn: r.notes_in,
   recordedOffline: r.recorded_offline,
@@ -88,8 +134,10 @@ export const toReservation = (r: Row): Reservation => ({
   id: r.id,
   assetId: r.asset_id,
   assetName: r.asset_name ?? undefined,
+  assetCode: r.asset_code ?? undefined,
   borrowerId: r.borrower_id,
   borrowerName: r.borrower_name ?? undefined,
+  borrowerCode: r.borrower_code ?? undefined,
   startsAt: iso(r.starts_at)!,
   endsAt: iso(r.ends_at)!,
   status: r.status,
@@ -110,6 +158,10 @@ export const toSanction = (r: Row): Sanction => ({
 export const toMaintenance = (r: Row): MaintenanceRecord => ({
   id: r.id,
   assetId: r.asset_id,
+  kind: r.kind,
+  provider: r.provider,
+  photos: r.photos ?? [],
+  loanId: r.loan_id,
   reason: r.reason,
   resolution: r.resolution,
   cost: num(r.cost),
@@ -120,7 +172,7 @@ export const toMaintenance = (r: Row): MaintenanceRecord => ({
 /** SELECT base de préstamos con datos del activo y del prestatario (sin fotos, que pesan). */
 export const LOAN_SELECT = `
   SELECT l.id, l.asset_id, l.borrower_id, l.checked_out_at, l.due_at, l.returned_at,
-         l.condition_out, l.condition_in, l.notes_out, l.notes_in, l.recorded_offline,
+         l.condition_out, l.condition_in, l.notes_out, l.notes_in, l.damages, l.signature_out IS NOT NULL AS has_signature, l.recorded_offline,
          a.code AS asset_code, a.name AS asset_name, b.code AS borrower_code, b.full_name AS borrower_name
     FROM loans l
     JOIN assets a ON a.id = l.asset_id

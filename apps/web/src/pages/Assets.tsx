@@ -1,9 +1,13 @@
 import { useState } from 'react';
-import { ArrowLeft, Plus, Printer, Wrench } from 'lucide-react';
-import { assetQrText, type Asset, type AssetCategory, type AssetEvent, type Loan, type MaintenanceRecord, type Reservation } from '@kustodia/shared';
+import { ArrowLeft, CalendarDays, Plus, Printer, Upload } from 'lucide-react';
+import { assetQrText, RETIRE_LABEL, type RetireKind, type Asset, type AssetCategory, type AssetEvent, type Loan, type MaintenanceRecord, type Reservation, type Site } from '@kustodia/shared';
 import type { Route } from '../App';
 import { api, qs } from '../lib/api';
 import { CONDITION_LABEL, fmtDate, STATUS_LABEL } from '../lib/format';
+import { ImportPanel } from './Import';
+import { MaintenanceSection } from './Maintenance';
+import { assetOption } from './Pickers';
+import { useSites } from './Sites';
 import { Alert, Button, Card, Empty, Field, inputCls, PageHeader, QrImage, StatusBadge, useLoad } from '../ui';
 
 type Can = { manage: boolean; operate: boolean };
@@ -16,8 +20,12 @@ function AssetList({ go, can }: { go: (r: Route) => void; can: Can }) {
   const [search, setSearch] = useState('');
   const [status, setStatus] = useState('');
   const [creating, setCreating] = useState(false);
+  const [importing, setImporting] = useState(false);
   const [labels, setLabels] = useState(false);
-  const list = useLoad(() => api<{ items: Asset[]; total: number }>(`/assets${qs({ search, status, pageSize: 200 })}`), [search, status]);
+  const [siteId, setSiteId] = useState('');
+  const sites = useSites();
+  const manySites = (sites.data?.items.length ?? 0) > 1;
+  const list = useLoad(() => api<{ items: Asset[]; total: number }>(`/assets${qs({ search, status, siteId, pageSize: 200 })}`), [search, status, siteId]);
   const cats = useLoad(() => api<{ items: AssetCategory[] }>('/categories'));
 
   if (labels && list.data) return <LabelSheet assets={list.data.items} onBack={() => setLabels(false)} />;
@@ -32,6 +40,11 @@ function AssetList({ go, can }: { go: (r: Route) => void; can: Can }) {
               <Printer size={16} /> Etiquetas
             </Button>
             {can.manage && (
+              <Button variant="secondary" onClick={() => setImporting(!importing)}>
+                <Upload size={16} /> Importar
+              </Button>
+            )}
+            {can.manage && (
               <Button onClick={() => setCreating(!creating)}>
                 <Plus size={16} /> Nuevo
               </Button>
@@ -39,9 +52,11 @@ function AssetList({ go, can }: { go: (r: Route) => void; can: Can }) {
           </>
         }
       />
+      {importing && <ImportPanel kind="activos" onClose={() => setImporting(false)} onDone={() => (list.reload(), cats.reload())} />}
       {creating && cats.data && (
         <NewAsset
           categories={cats.data.items}
+          sites={sites.data?.items.filter((s) => s.isActive) ?? []}
           onDone={(a) => {
             setCreating(false);
             list.reload();
@@ -49,7 +64,7 @@ function AssetList({ go, can }: { go: (r: Route) => void; can: Can }) {
           }}
         />
       )}
-      <div className="mb-3 flex gap-2">
+      <div className="mb-3 flex flex-wrap gap-2 sm:flex-nowrap">
         <input className={inputCls} placeholder="Buscar por nombre, código o serial" value={search} onChange={(e) => setSearch(e.target.value)} />
         <select className={`${inputCls} max-w-44`} value={status} onChange={(e) => setStatus(e.target.value)}>
           <option value="">Todos (sin bajas)</option>
@@ -59,6 +74,12 @@ function AssetList({ go, can }: { go: (r: Route) => void; can: Can }) {
             </option>
           ))}
         </select>
+        {manySites && (
+          <select className={`${inputCls} max-w-44`} aria-label="Sede" value={siteId} onChange={(e) => setSiteId(e.target.value)}>
+            <option value="">Todas las sedes</option>
+            {sites.data?.items.map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}
+          </select>
+        )}
       </div>
       {list.error && <Alert>{list.error}</Alert>}
       <Card className="p-0">
@@ -70,7 +91,7 @@ function AssetList({ go, can }: { go: (r: Route) => void; can: Can }) {
                 <div>
                   <div className="font-medium">{a.name}</div>
                   <div className="text-xs text-slate-500">
-                    {a.code} · {a.categoryName ?? 'Sin categoría'} {a.location ? `· ${a.location}` : ''}
+                    {a.code} · {a.categoryName ?? 'Sin categoría'} {manySites && a.siteName ? `· ${a.siteName}` : ''} {a.location ? `· ${a.location}` : ''}
                   </div>
                 </div>
                 <StatusBadge status={a.status} />
@@ -83,14 +104,14 @@ function AssetList({ go, can }: { go: (r: Route) => void; can: Can }) {
   );
 }
 
-function NewAsset({ categories, onDone }: { categories: AssetCategory[]; onDone: (a: Asset) => void }) {
-  const [f, setF] = useState({ name: '', categoryId: categories[0]?.id ?? '', code: '', brand: '', model: '', serial: '', location: '' });
+function NewAsset({ categories, sites, onDone }: { categories: AssetCategory[]; sites: Site[]; onDone: (a: Asset) => void }) {
+  const [f, setF] = useState({ name: '', categoryId: categories[0]?.id ?? '', code: '', brand: '', model: '', serial: '', location: '', siteId: '', value: '' });
   const [error, setError] = useState<string | null>(null);
   const set = (k: keyof typeof f) => (e: React.ChangeEvent<HTMLInputElement | HTMLSelectElement>) => setF({ ...f, [k]: e.target.value });
   async function save(e: React.FormEvent) {
     e.preventDefault();
     try {
-      const body = Object.fromEntries(Object.entries(f).filter(([, v]) => v !== ''));
+      const body = { ...Object.fromEntries(Object.entries(f).filter(([, v]) => v !== '')), ...(f.value ? { value: Number(f.value) } : {}) };
       onDone(await api<Asset>('/assets', { body }));
     } catch (err) {
       setError((err as Error).message);
@@ -120,6 +141,17 @@ function NewAsset({ categories, onDone }: { categories: AssetCategory[]; onDone:
         </Field>
         <Field label="Serial">
           <input className={inputCls} value={f.serial} onChange={set('serial')} />
+        </Field>
+        {sites.length > 1 && (
+          <Field label="Sede">
+            <select className={inputCls} value={f.siteId} onChange={set('siteId')}>
+              <option value="">La mía o la principal</option>
+              {sites.map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}
+            </select>
+          </Field>
+        )}
+        <Field label="Valor" hint="Sirve para calcular las pérdidas.">
+          <input className={inputCls} type="number" min={0} value={f.value} onChange={set('value')} />
         </Field>
         <Field label="Ubicación">
           <input className={inputCls} value={f.location} onChange={set('location')} />
@@ -165,8 +197,13 @@ const EVENT_LABEL: Record<string, string> = {
   DEVUELTO: 'Devuelto',
   MANTENIMIENTO_INICIO: 'Entró a mantenimiento',
   MANTENIMIENTO_FIN: 'Salió de mantenimiento',
+  RENOVADO: 'Renovado',
+  SALIO_DE_ZONA: 'Salió de la zona permitida',
+  VOLVIO_A_ZONA: 'Volvió a la zona permitida',
   DADO_DE_BAJA: 'Dado de baja',
   RESERVADO: 'Reservado',
+  TRASLADO_SALIDA: 'Salió a otra sede',
+  TRASLADO_LLEGADA: 'Llegó a la sede',
 };
 
 function AssetDetail({ id, go, can }: { id: string; go: (r: Route) => void; can: Can }) {
@@ -176,6 +213,8 @@ function AssetDetail({ id, go, can }: { id: string; go: (r: Route) => void; can:
   );
   const h = useLoad(() => api<{ items: AssetEvent[] }>(`/assets/${id}/history`), [id]);
   const [msg, setMsg] = useState<string | null>(null);
+  const [retiring, setRetiring] = useState(false);
+  const [retire, setRetire] = useState<{ kind: RetireKind; reason: string }>({ kind: 'perdida', reason: '' });
 
   async function act(path: string, body: unknown) {
     try {
@@ -217,6 +256,8 @@ function AssetDetail({ id, go, can }: { id: string; go: (r: Route) => void; can:
             <dd>{[asset.brand, asset.model].filter(Boolean).join(' ') || '—'}</dd>
             <dt className="text-slate-500">Serial</dt>
             <dd>{asset.serial ?? '—'}</dd>
+            <dt className="text-slate-500">Sede</dt>
+            <dd>{asset.siteName ?? '—'}</dd>
             <dt className="text-slate-500">Ubicación</dt>
             <dd>{asset.location ?? '—'}</dd>
             <dt className="text-slate-500">Condición</dt>
@@ -243,26 +284,35 @@ function AssetDetail({ id, go, can }: { id: string; go: (r: Route) => void; can:
           )}
           {can.operate && (
             <div className="no-print flex flex-wrap gap-2 pt-2">
-              {asset.status === 'disponible' && (
-                <Button variant="secondary" onClick={() => { const reason = prompt('¿Qué falla tiene?'); if (reason) act(`/assets/${id}/maintenance`, { reason }); }}>
-                  <Wrench size={16} /> Enviar a mantenimiento
-                </Button>
-              )}
-              {openMaintenance && (
-                <Button variant="secondary" onClick={() => { const resolution = prompt('¿Qué se hizo?'); if (resolution) act(`/maintenance/${openMaintenance.id}/close`, { resolution }); }}>
-                  Terminar mantenimiento
+              {asset.status !== 'baja' && (
+                <Button variant="secondary" onClick={() => go({ page: 'reservas', asset: assetOption(asset) })}>
+                  <CalendarDays size={16} /> Reservar
                 </Button>
               )}
               {can.manage && asset.status !== 'prestado' && asset.status !== 'baja' && (
-                <Button variant="danger" onClick={() => { const reason = prompt('Motivo de la baja'); if (reason) act(`/assets/${id}/retire`, { reason }); }}>
+                <Button variant="danger" onClick={() => setRetiring(!retiring)}>
                   Dar de baja
                 </Button>
               )}
             </div>
           )}
+          {retiring && asset.status !== 'baja' && (
+            <form className="no-print grid gap-2 rounded-lg bg-slate-50 p-3 sm:grid-cols-2" onSubmit={(e) => (e.preventDefault(), act(`/assets/${id}/retire`, retire))}>
+              <Field label="¿Qué pasó?">
+                <select className={inputCls} value={retire.kind} onChange={(e) => setRetire({ ...retire, kind: e.target.value as RetireKind })}>
+                  {Object.entries(RETIRE_LABEL).map(([k, v]) => <option key={k} value={k}>{v}</option>)}
+                </select>
+              </Field>
+              <Field label="Explicación">
+                <input className={inputCls} required minLength={3} value={retire.reason} onChange={(e) => setRetire({ ...retire, reason: e.target.value })} />
+              </Field>
+              <Button variant="danger" className="sm:col-span-2">Dar de baja para siempre</Button>
+            </form>
+          )}
           {msg && <Alert>{msg}</Alert>}
         </Card>
       </div>
+      <MaintenanceSection asset={asset} open={openMaintenance} operate={can.operate} go={go} onChange={() => (d.reload(), h.reload())} />
       <Card className="mt-4">
         <h2 className="mb-2 font-semibold">Historial</h2>
         <ol className="space-y-2 border-l-2 border-slate-200 pl-4 text-sm">
@@ -275,8 +325,16 @@ function AssetDetail({ id, go, can }: { id: string; go: (r: Route) => void; can:
               <div className="text-xs text-slate-500">
                 {fmtDate(e.at)} {e.actorName ? `· por ${e.actorName}` : ''}
                 {typeof e.data?.estado === 'string' ? ` · estado ${CONDITION_LABEL[e.data.estado as 'bueno']}` : ''}
+                {typeof e.data?.destino === 'string' ? ` · hacia ${e.data.destino}` : ''}
+                {typeof e.data?.sede === 'string' ? ` · ${e.data.sede}` : ''}
                 {e.data?.sinConexion ? ' · sin conexión' : ''}
+                {typeof e.data?.danos === 'string' ? ` · ${e.data.danos}` : ''}
                 {typeof e.data?.motivo === 'string' ? ` · ${e.data.motivo}` : ''}
+                {e.loanId && (
+                  <button className="no-print ml-2 font-medium text-brand-700 underline" onClick={() => go({ page: 'prestamos', id: e.loanId! })}>
+                    Ver acta
+                  </button>
+                )}
               </div>
             </li>
           ))}

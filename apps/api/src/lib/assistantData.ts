@@ -1,0 +1,88 @@
+import type { Db } from '../db/db';
+import type { Clock } from './clock';
+import type { InsightService } from '../modules/insights';
+
+const plain = (sql: string) => `translate(lower(${sql}), 'áéíóúüñ', 'aeiouun')`;
+const words = (text: string) =>
+  text
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase()
+    .split(/[^a-z0-9]+/)
+    .filter(Boolean)
+    .slice(0, 8);
+
+/**
+ * Consultas de solo lectura del asistente. Siempre filtran por la organización de quien pregunta y no
+ * devuelven documentos, teléfonos, correos, fotos ni notas: lo que sale de aquí puede ir al proveedor de IA.
+ */
+export function createAssistantData(db: Db, clock: Clock, insights: InsightService) {
+  return (orgId: string, tz: string) => {
+    const fmt = new Intl.DateTimeFormat('es-CO', { dateStyle: 'medium', timeStyle: 'short', timeZone: tz });
+    const when = (d: Date | null) => (d ? fmt.format(d).replace(/\s/g, ' ') : null);
+    const match = (cols: string, text: string, from: number) => {
+      const w = words(text);
+      return { sql: w.map((_, i) => `AND ${plain(cols)} LIKE '%' || $${from + i} || '%'`).join(' '), params: w };
+    };
+    const loanRow = (r: any) => ({
+      activo: r.name, codigo: r.code, persona: r.full_name, grupo: r.group_name, entregado: when(r.checked_out_at), vence: when(r.due_at),
+      devuelto: when(r.returned_at), vencido: !r.returned_at && r.due_at < clock.now(),
+    });
+    const LOANS = `SELECT l.*, a.name, a.code, b.full_name, b.group_name FROM loans l JOIN assets a ON a.id = l.asset_id JOIN borrowers b ON b.id = l.borrower_id WHERE l.org_id = $1`;
+
+    return {
+      async activos(text: string, status?: string) {
+        const m = match("concat_ws(' ', a.name, a.code, a.serial, a.brand, a.model, a.location, c.name)", text, 3);
+        const { rows } = await db.pool.query(
+          `SELECT a.name, a.code, a.status, a.location, c.name AS cat, s.name AS site, b.full_name, l.due_at, count(*) OVER ()::int AS total
+             FROM assets a LEFT JOIN asset_categories c ON c.id = a.category_id LEFT JOIN sites s ON s.id = a.site_id
+             LEFT JOIN loans l ON l.asset_id = a.id AND l.returned_at IS NULL LEFT JOIN borrowers b ON b.id = l.borrower_id
+            WHERE a.org_id = $1 AND ($2::text IS NULL OR a.status = $2) ${m.sql} ORDER BY length(a.name), a.code LIMIT 20`,
+          [orgId, status ?? null, ...m.params]
+        );
+        return {
+          total: rows[0]?.total ?? 0,
+          activos: rows.map((r) => ({
+            nombre: r.name, codigo: r.code, estado: r.status, categoria: r.cat, sede: r.site, ubicacion: r.location,
+            lo_tiene: r.full_name, vence: when(r.due_at), vencido: r.due_at ? r.due_at < clock.now() : false,
+          })),
+        };
+      },
+      async prestamos(filter: 'abiertos' | 'vencidos' | 'devueltos', text = '') {
+        const m = match("concat_ws(' ', a.name, a.code, b.full_name, b.group_name)", text, 3);
+        const where = { abiertos: 'l.returned_at IS NULL AND $2::timestamptz IS NOT NULL', vencidos: 'l.returned_at IS NULL AND l.due_at < $2', devueltos: 'l.returned_at <= $2' }[filter];
+        const { rows } = await db.pool.query(
+          `SELECT q.*, count(*) OVER ()::int AS total FROM (${LOANS} AND ${where} ${m.sql}) q ORDER BY ${filter === 'devueltos' ? 'returned_at DESC' : 'due_at'} LIMIT 25`,
+          [orgId, clock.now(), ...m.params]
+        );
+        return { total: rows[0]?.total ?? 0, prestamos: rows.map(loanRow) };
+      },
+      async historial(code: string) {
+        const { rows } = await db.pool.query(`${LOANS} AND upper(a.code) = upper($2) ORDER BY l.checked_out_at DESC LIMIT 15`, [orgId, code.trim()]);
+        return { prestamos: rows.map(loanRow) };
+      },
+      async resumen() {
+        const now = clock.now();
+        const [a, l] = await Promise.all([
+          db.pool.query('SELECT status, count(*)::int n FROM assets WHERE org_id = $1 GROUP BY 1', [orgId]),
+          db.pool.query(
+            `SELECT count(*) FILTER (WHERE returned_at IS NULL)::int abiertos, count(*) FILTER (WHERE returned_at IS NULL AND due_at < $2)::int vencidos,
+                    count(*) FILTER (WHERE checked_out_at >= $2::timestamptz - interval '30 days')::int ultimos_30_dias FROM loans WHERE org_id = $1`, [orgId, now]),
+        ]);
+        return { activos: Object.fromEntries(a.rows.map((r) => [r.status, r.n])), prestamos: l.rows[0] };
+      },
+      async riesgos() {
+        const r = await insights.loansAtRisk(orgId);
+        return {
+          tasa_general_de_retraso: r.orgLateRate,
+          prestamos: r.loans.slice(0, 15).map((x) => ({ activo: x.assetName, codigo: x.assetCode, persona: x.borrowerName, nivel: x.level, puede_perderse: x.mayBeLost, motivos: x.reasons, vence: when(new Date(x.dueAt)) })),
+        };
+      },
+      async compras() {
+        const r = await insights.purchases(orgId);
+        return { dias_analizados: r.days, categorias: r.items.slice(0, 20) };
+      },
+    };
+  };
+}
+export type AssistantData = ReturnType<ReturnType<typeof createAssistantData>>;

@@ -1,6 +1,5 @@
 import type { Organization, User } from '@kustodia/shared';
 
-const TOKEN_KEY = 'kustodia.token';
 
 export class ApiError extends Error {
   constructor(
@@ -17,22 +16,33 @@ export class ApiError extends Error {
   }
 }
 
-export const session = {
+const tokenStore = (key: string) => ({
   get token() {
-    return localStorage.getItem(TOKEN_KEY);
+    return localStorage.getItem(key);
   },
   set(token: string) {
-    localStorage.setItem(TOKEN_KEY, token);
+    localStorage.setItem(key, token);
   },
   clear() {
-    localStorage.removeItem(TOKEN_KEY);
+    localStorage.removeItem(key);
   },
-};
+});
+type TokenStore = ReturnType<typeof tokenStore>;
+/** Sesión del equipo. El portal y el kiosco guardan la suya aparte para no mezclarse en un mismo navegador. */
+export const session = tokenStore('kustodia.token');
+export const portalSession = tokenStore('kustodia.portal');
+export const kioskSession = tokenStore('kustodia.kiosco');
 
+const teamSession = session;
 let onUnauthorized: () => void = () => {};
 export const setUnauthorizedHandler = (fn: () => void) => (onUnauthorized = fn);
 
-export async function api<T = any>(path: string, opts: { method?: string; body?: unknown } = {}): Promise<T> {
+interface Options {
+  method?: string;
+  body?: unknown;
+}
+
+async function request(path: string, opts: Options = {}, session: TokenStore = teamSession): Promise<Response> {
   let res: Response;
   try {
     res = await fetch(`/api/v1${path}`, {
@@ -46,13 +56,26 @@ export async function api<T = any>(path: string, opts: { method?: string; body?:
   } catch {
     throw new ApiError(0, 'NETWORK', 'Sin conexión con el servidor.');
   }
-  const data = res.status === 204 ? null : await res.json().catch(() => null);
   if (!res.ok) {
+    const data = await res.json().catch(() => null);
     if (res.status === 401 && session.token) onUnauthorized();
     throw new ApiError(res.status, data?.error ?? 'ERROR', data?.message ?? `Error ${res.status}`, data ?? undefined);
   }
-  return data as T;
+  return res;
 }
+
+const client =
+  (store: TokenStore) =>
+  async <T = any>(path: string, opts: Options = {}): Promise<T> => {
+    const res = await request(path, opts, store);
+    return (res.status === 204 ? null : await res.json().catch(() => null)) as T;
+  };
+export const api = client(session);
+export const portalApi = client(portalSession);
+export const kioskApi = client(kioskSession);
+
+/** Archivos (informes): con la sesión en la cabecera, que un enlace normal no puede llevar. */
+export const apiBlob = async (path: string) => (await request(path)).blob();
 
 export interface SessionInfo {
   user: User;

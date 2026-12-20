@@ -9,6 +9,8 @@ export interface Db {
 }
 
 export function createDb(pool: pg.Pool): Db {
+  // Sin esto, si Postgres se reinicia, una conexión en reposo que se corta tumba todo el proceso. El pool abre otra.
+  pool.on('error', (e) => console.error('Se cortó una conexión a la base de datos:', e.message));
   return {
     pool,
     async tx(fn) {

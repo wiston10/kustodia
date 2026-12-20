@@ -9,6 +9,8 @@ export type ErrorCode =
   | 'LOAN_LIMIT'
   | 'RESERVED'
   | 'PLAN_LIMIT'
+  | 'APPROVAL_REQUIRED'
+  | 'GATEWAY'
   | 'LOCKED';
 
 const STATUS: Record<ErrorCode, number> = {
@@ -22,7 +24,9 @@ const STATUS: Record<ErrorCode, number> = {
   BORROWER_BLOCKED: 409,
   LOAN_LIMIT: 409,
   RESERVED: 409,
+  APPROVAL_REQUIRED: 409,
   LOCKED: 429,
+  GATEWAY: 502,
 };
 
 /** Error de negocio con código estable (para la web) y status HTTP. */

@@ -8,7 +8,10 @@ import { LoginThrottle } from '../lib/loginThrottle';
 import type { DynamicCodes } from '../lib/challenges';
 import { hashPassword, passwordPolicyError, verifyPassword } from '../lib/password';
 import type { TokenClaims } from '../plugins/auth';
+import type { Clock } from '../lib/clock';
+import type { BillingService } from './billing';
 import { toOrg, toUser } from './mappers';
+import { expirePlans } from './planService';
 
 const SECTORS = Object.keys(SECTOR_TEMPLATES) as [Sector, ...Sector[]];
 
@@ -18,6 +21,10 @@ const registerBody = z.object({
   name: z.string().trim().min(2).max(120),
   email: z.string().trim().toLowerCase().email().max(200),
   password: z.string().min(1).max(200),
+  /** Categorías de la plantilla que se quieren cargar; sin valor, todas. */
+  categories: z.array(z.string().trim().min(1).max(80)).max(50).optional(),
+  /** Empezar con la prueba gratis de este plan; sin valor, plan gratis. */
+  trialPlan: z.enum(['basico', 'pro']).optional(),
 });
 const loginBody = z.object({
   email: z.string().trim().toLowerCase().min(1).max(200),
@@ -40,7 +47,7 @@ export function slugify(name: string) {
 
 export async function authRoutes(
   app: FastifyInstance,
-  opts: { db: Db; bcryptRounds: number; allowSignup: boolean; throttle: LoginThrottle; dynamicCodes: DynamicCodes | null }
+  opts: { db: Db; bcryptRounds: number; allowSignup: boolean; billing: BillingService; clock: Clock; throttle: LoginThrottle; dynamicCodes: DynamicCodes | null }
 ) {
   const { db } = opts;
   const limit = { config: { rateLimit: { max: 20, timeWindow: '1 minute' } } };
@@ -77,12 +84,16 @@ export async function authRoutes(
         throw e;
       }
       for (const cat of SECTOR_TEMPLATES[body.sector].categories) {
+        if (body.categories && !body.categories.includes(cat.name)) continue;
         await c.query(
           'INSERT INTO asset_categories (org_id, name, default_loan_hours, requires_photos) VALUES ($1,$2,$3,$4)',
           [org.id, cat.name, cat.defaultLoanHours, Boolean(cat.requiresPhotos)]
         );
       }
-      return { org: toOrg(org), user: toUser(user) };
+      await c.query(`INSERT INTO sites (org_id, name) VALUES ($1, 'Sede principal')`, [org.id]);
+      if (body.trialPlan) await opts.billing.startTrial(c, org.id, body.trialPlan);
+      const saved = (await c.query('SELECT * FROM organizations WHERE id = $1', [org.id])).rows[0];
+      return { org: toOrg(saved), user: toUser(user) };
     });
 
     const claims: TokenClaims = { sub: result.user.id, orgId: result.org.id, role: 'owner', name: result.user.name };
@@ -125,6 +136,7 @@ export async function authRoutes(
   });
 
   app.get('/auth/me', { preHandler: app.requireAuth() }, async (req) => {
+    await expirePlans(db.pool, opts.clock.now(), req.user.orgId);
     const user = (await db.pool.query('SELECT * FROM users WHERE id = $1', [req.user.sub])).rows[0];
     const org = (await db.pool.query('SELECT * FROM organizations WHERE id = $1', [req.user.orgId])).rows[0];
     return { user: toUser(user), org: toOrg(org) };

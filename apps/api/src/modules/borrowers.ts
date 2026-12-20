@@ -1,11 +1,12 @@
 import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
-import { normalizeCode } from '@kustodia/shared';
+import { normalizeCode, type ImportResult } from '@kustodia/shared';
 import type { Db } from '../db/db';
 import { isUniqueViolation } from '../db/db';
 import { AppError } from '../lib/errors';
 import { ROLES } from '../plugins/auth';
 import { ctxOf, idParam, optText, paging } from './context';
+import { rowError, runImport } from './imports';
 import { LOAN_SELECT, toBorrower, toLoan, toSanction } from './mappers';
 
 const borrowerBody = z.object({
@@ -20,8 +21,18 @@ const borrowerBody = z.object({
     .or(z.literal('').transform(() => null)),
   phone: optText(40),
   groupName: optText(120),
+  cardCode: optText(64),
   notes: optText(1000),
 });
+
+/** Un mismo número no puede llevar a dos personas, sea como código o como carnet. */
+async function assertCodesFree(db: Db, orgId: string, codes: string[], exceptId: string | null = null) {
+  const { rows } = await db.pool.query(
+    'SELECT full_name, code FROM borrowers WHERE org_id = $1 AND (code = ANY($2) OR card_code = ANY($2)) AND ($3::uuid IS NULL OR id <> $3) LIMIT 1',
+    [orgId, codes, exceptId]
+  );
+  if (rows[0]) throw new AppError('CONFLICT', `Ese código o carnet ya es de ${rows[0].full_name} (${rows[0].code}).`);
+}
 
 /** Fin del bloqueo vigente más largo y préstamos abiertos, calculados en la consulta. */
 export const BORROWER_SELECT = `
@@ -51,43 +62,61 @@ export async function borrowerRoutes(app: FastifyInstance, { db }: { db: Db }) {
 
   app.post('/borrowers', { preHandler: app.requireAuth(ROLES.operate) }, async (req, reply) => {
     const b = borrowerBody.parse(req.body);
+    const code = normalizeCode(b.code);
+    const cardCode = b.cardCode && normalizeCode(b.cardCode) !== code ? normalizeCode(b.cardCode) : null;
+    await assertCodesFree(db, req.user.orgId, cardCode ? [code, cardCode] : [code]);
     try {
       const { rows } = await db.pool.query(
-        `INSERT INTO borrowers (org_id, code, full_name, email, phone, group_name, notes)
-         VALUES ($1,$2,$3,$4,$5,$6,$7) RETURNING *, NULL::timestamptz AS blocked_until, 0 AS open_loans`,
-        [req.user.orgId, normalizeCode(b.code), b.fullName, b.email ?? null, b.phone, b.groupName, b.notes]
+        `INSERT INTO borrowers (org_id, code, full_name, email, phone, group_name, notes, card_code)
+         VALUES ($1,$2,$3,$4,$5,$6,$7,$8) RETURNING *, NULL::timestamptz AS blocked_until, 0 AS open_loans`,
+        [req.user.orgId, code, b.fullName, b.email ?? null, b.phone, b.groupName, b.notes, cardCode]
       );
       reply.code(201);
       return toBorrower(rows[0]);
     } catch (e) {
-      if (isUniqueViolation(e)) throw new AppError('CONFLICT', `Ya existe una persona con el código ${b.code}.`);
+      if (isUniqueViolation(e)) throw new AppError('CONFLICT', `Ya existe una persona con el código ${code} o con ese carnet.`);
       throw e;
     }
   });
 
-  // Carga masiva (por ejemplo desde Excel convertido en la web): crea o actualiza por código.
-  app.post('/borrowers/import', { preHandler: app.requireAuth(ROLES.manage) }, async (req) => {
-    const { borrowers } = z.object({ borrowers: z.array(borrowerBody).min(1).max(5000) }).parse(req.body);
+  // Carga masiva desde Excel o CSV: crea o actualiza por código. Las filas inválidas se informan y no frenan el resto.
+  app.post('/borrowers/import', { preHandler: app.requireAuth(ROLES.manage), bodyLimit: 8 * 1024 * 1024 }, async (req) => {
+    const { borrowers, dryRun } = z
+      .object({ borrowers: z.array(z.unknown()).min(1).max(5000), dryRun: z.boolean().default(false) })
+      .parse(req.body);
     const orgId = req.user.orgId;
-    const result = await db.tx(async (c) => {
+    return runImport(db, dryRun, async (c) => {
+      const errors: NonNullable<ImportResult['errors']> = [];
+      const seen = new Set<string>();
       let created = 0;
       let updated = 0;
-      for (const b of borrowers) {
+      for (const [index, raw] of borrowers.entries()) {
+        const p = borrowerBody.safeParse(raw);
+        if (!p.success) {
+          errors.push({ index, message: rowError(p.error) });
+          continue;
+        }
+        const b = p.data;
+        const code = normalizeCode(b.code);
+        if (seen.has(code)) {
+          errors.push({ index, message: `El código ${code} está repetido en el archivo.` });
+          continue;
+        }
+        seen.add(code);
         const { rows } = await c.query(
           `INSERT INTO borrowers (org_id, code, full_name, email, phone, group_name, notes)
            VALUES ($1,$2,$3,$4,$5,$6,$7)
            ON CONFLICT (org_id, code) DO UPDATE SET full_name = EXCLUDED.full_name,
              email = coalesce(EXCLUDED.email, borrowers.email), phone = coalesce(EXCLUDED.phone, borrowers.phone),
-             group_name = coalesce(EXCLUDED.group_name, borrowers.group_name)
+             group_name = coalesce(EXCLUDED.group_name, borrowers.group_name), notes = coalesce(EXCLUDED.notes, borrowers.notes)
            RETURNING (xmax = 0) AS inserted`,
-          [orgId, normalizeCode(b.code), b.fullName, b.email ?? null, b.phone, b.groupName, b.notes]
+          [orgId, code, b.fullName, b.email ?? null, b.phone, b.groupName, b.notes]
         );
         if (rows[0].inserted) created++;
         else updated++;
       }
-      return { created, updated };
+      return { created, updated, ...(errors.length ? { errors } : {}) };
     });
-    return result;
   });
 
   app.get('/borrowers/:id', { preHandler: app.requireAuth(ROLES.read) }, async (req) => {
@@ -103,7 +132,7 @@ export async function borrowerRoutes(app: FastifyInstance, { db }: { db: Db }) {
 
   app.get('/borrowers/by-code/:code', { preHandler: app.requireAuth(ROLES.read) }, async (req) => {
     const { code } = z.object({ code: z.string().min(1).max(64) }).parse(req.params);
-    const b = (await db.pool.query(`${BORROWER_SELECT} WHERE b.org_id = $1 AND b.code = $2`, [req.user.orgId, normalizeCode(code)])).rows[0];
+    const b = (await db.pool.query(`${BORROWER_SELECT} WHERE b.org_id = $1 AND (b.code = $2 OR b.card_code = $2) ORDER BY (b.code = $2) DESC LIMIT 1`, [req.user.orgId, normalizeCode(code)])).rows[0];
     if (!b) throw new AppError('NOT_FOUND', 'Persona no encontrada.');
     return toBorrower(b);
   });
@@ -111,11 +140,16 @@ export async function borrowerRoutes(app: FastifyInstance, { db }: { db: Db }) {
   app.patch('/borrowers/:id', { preHandler: app.requireAuth(ROLES.operate) }, async (req) => {
     const { id } = idParam.parse(req.params);
     const b = borrowerBody.omit({ code: true }).extend({ isActive: z.boolean() }).partial().parse(req.body);
+    // cardCode: null lo quita; si no viene, queda como estaba
+    const setsCard = b.cardCode !== undefined;
+    const cardCode = b.cardCode ? normalizeCode(b.cardCode) : null;
+    if (cardCode) await assertCodesFree(db, req.user.orgId, [cardCode], id);
     const { rows } = await db.pool.query(
       `UPDATE borrowers SET full_name = coalesce($3, full_name), email = coalesce($4, email), phone = coalesce($5, phone),
-              group_name = coalesce($6, group_name), notes = coalesce($7, notes), is_active = coalesce($8, is_active)
+              group_name = coalesce($6, group_name), notes = coalesce($7, notes), is_active = coalesce($8, is_active),
+              card_code = CASE WHEN $9 THEN NULLIF($10, code) ELSE card_code END
         WHERE id = $1 AND org_id = $2 RETURNING *`,
-      [id, req.user.orgId, b.fullName ?? null, b.email ?? null, b.phone ?? null, b.groupName ?? null, b.notes ?? null, b.isActive ?? null]
+      [id, req.user.orgId, b.fullName ?? null, b.email ?? null, b.phone ?? null, b.groupName ?? null, b.notes ?? null, b.isActive ?? null, setsCard, cardCode]
     );
     if (!rows[0]) throw new AppError('NOT_FOUND', 'Persona no encontrada.');
     return toBorrower(rows[0]);

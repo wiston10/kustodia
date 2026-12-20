@@ -3,6 +3,12 @@ import { Fingerprint, LogOut, Trash2 } from 'lucide-react';
 import type { AssetCategory, LoanPolicy, User, UserRole } from '@kustodia/shared';
 import { api, type SessionInfo } from '../lib/api';
 import { biometricError, deviceName, startRegistration, useBiometricsAvailable } from '../lib/security';
+import { BillingCard } from './Billing';
+import { ApiKeysCard, WebhooksCard } from './Integrations';
+import { AssistantCard } from './Assistant';
+import { KiosksCard, PortalCard } from './SelfService';
+import { NotificationsCard } from './Notifications';
+import { useSites } from './Sites';
 import { Alert, Button, Card, Field, inputCls, PageHeader, useLoad } from '../ui';
 
 const ROLE_LABEL: Record<UserRole, string> = { owner: 'Dueño', admin: 'Administrador', operador: 'Operador', consulta: 'Consulta' };
@@ -21,17 +27,17 @@ export function SettingsPage({ info, onChange, onLogout }: { info: SessionInfo; 
         }
       />
       <div className="grid gap-4 md:grid-cols-2">
+        {canManage && <BillingCard info={info} onChange={onChange} />}
         <PolicyCard info={info} editable={isOwner} onChange={onChange} />
+        {canManage && <NotificationsCard />}
         <BiometricsCard />
         {canManage && <CategoriesCard />}
         {canManage && <TeamCard isOwner={isOwner} />}
-        <Card className="text-sm">
-          <h2 className="mb-2 font-semibold">Plan</h2>
-          <p>
-            Plan <b className="capitalize">{info.org.plan}</b>: hasta {info.org.assetLimit} activos.
-          </p>
-          <p className="mt-1 text-slate-500">Para ampliar el plan, contacta a ventas.</p>
-        </Card>
+        {canManage && <AssistantCard />}
+        {canManage && <PortalCard />}
+        {canManage && <KiosksCard />}
+        {canManage && <ApiKeysCard />}
+        {canManage && <WebhooksCard />}
       </div>
     </>
   );
@@ -84,15 +90,32 @@ function PolicyCard({ info, editable, onChange }: { info: SessionInfo; editable:
   );
 }
 
+const RULES = [
+  ['requiresPhotos', 'Fotos'],
+  ['requiresSignature', 'Firma'],
+  ['requiresPersonPhoto', 'Foto de quien recoge'],
+  ['requiresApproval', 'Visto bueno'],
+] as const;
+const NO_RULES = { requiresPhotos: false, requiresSignature: false, requiresPersonPhoto: false, requiresApproval: false };
+
 function CategoriesCard() {
   const cats = useLoad(() => api<{ items: AssetCategory[] }>('/categories'));
-  const [f, setF] = useState({ name: '', defaultLoanHours: 24, requiresPhotos: false });
+  const [f, setF] = useState({ name: '', defaultLoanHours: 24, ...NO_RULES });
   const [error, setError] = useState<string | null>(null);
   async function add(e: React.FormEvent) {
     e.preventDefault();
     try {
       await api('/categories', { body: f });
-      setF({ name: '', defaultLoanHours: 24, requiresPhotos: false });
+      setF({ name: '', defaultLoanHours: 24, ...NO_RULES });
+      cats.reload();
+    } catch (err) {
+      setError((err as Error).message);
+    }
+  }
+  async function update(id: string, patch: Partial<AssetCategory>) {
+    try {
+      await api(`/categories/${id}`, { method: 'PATCH', body: patch });
+      setError(null);
       cats.reload();
     } catch (err) {
       setError((err as Error).message);
@@ -101,13 +124,18 @@ function CategoriesCard() {
   return (
     <Card>
       <h2 className="mb-2 font-semibold">Categorías</h2>
+      <p className="mb-2 text-xs text-slate-500">Marca lo que será obligatorio al prestar. Con visto bueno, un operador solo entrega si un administrador aprobó la solicitud.</p>
       <ul className="mb-3 divide-y divide-slate-100 text-sm">
         {cats.data?.items.map((c) => (
-          <li key={c.id} className="flex justify-between py-1.5">
+          <li key={c.id} className="flex flex-wrap items-center justify-between gap-x-3 py-1.5">
             <span>{c.name}</span>
-            <span className="text-xs text-slate-500">
+            <span className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-slate-500">
               {c.defaultLoanHours >= 48 ? `${Math.round(c.defaultLoanHours / 24)} días` : `${c.defaultLoanHours} h`}
-              {c.requiresPhotos ? ' · fotos obligatorias' : ''}
+              {RULES.map(([k, label]) => (
+                <label key={k} className="flex items-center gap-1">
+                  <input type="checkbox" checked={c[k]} onChange={(e) => update(c.id, { [k]: e.target.checked })} /> {label}
+                </label>
+              ))}
             </span>
           </li>
         ))}
@@ -115,10 +143,14 @@ function CategoriesCard() {
       <form onSubmit={add} className="grid grid-cols-3 gap-2">
         <input className={`${inputCls} col-span-3`} placeholder="Nueva categoría" required value={f.name} onChange={(e) => setF({ ...f, name: e.target.value })} />
         <input className={inputCls} type="number" min={1} title="Horas de préstamo" value={f.defaultLoanHours} onChange={(e) => setF({ ...f, defaultLoanHours: Number(e.target.value) })} />
-        <label className="flex items-center gap-1 text-xs">
-          <input type="checkbox" checked={f.requiresPhotos} onChange={(e) => setF({ ...f, requiresPhotos: e.target.checked })} /> Fotos
-        </label>
-        <Button>Agregar</Button>
+        <div className="col-span-2 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs">
+          {RULES.map(([k, label]) => (
+            <label key={k} className="flex items-center gap-1">
+              <input type="checkbox" checked={f[k]} onChange={(e) => setF({ ...f, [k]: e.target.checked })} /> {label}
+            </label>
+          ))}
+        </div>
+        <Button className="col-span-3">Agregar</Button>
       </form>
       {error && <div className="mt-2"><Alert>{error}</Alert></div>}
     </Card>
@@ -127,6 +159,8 @@ function CategoriesCard() {
 
 function TeamCard({ isOwner }: { isOwner: boolean }) {
   const users = useLoad(() => api<{ items: User[] }>('/users'));
+  const sites = useSites();
+  const active = sites.data?.items.filter((s) => s.isActive) ?? [];
   const [f, setF] = useState({ name: '', email: '', role: 'operador', password: '' });
   const [error, setError] = useState<string | null>(null);
   async function add(e: React.FormEvent) {
@@ -140,9 +174,10 @@ function TeamCard({ isOwner }: { isOwner: boolean }) {
       setError((err as Error).message);
     }
   }
-  async function toggle(u: User) {
+  async function update(u: User, patch: Partial<User>) {
     try {
-      await api(`/users/${u.id}`, { method: 'PATCH', body: { isActive: !u.isActive } });
+      await api(`/users/${u.id}`, { method: 'PATCH', body: patch });
+      setError(null);
       users.reload();
     } catch (err) {
       setError((err as Error).message);
@@ -159,9 +194,21 @@ function TeamCard({ isOwner }: { isOwner: boolean }) {
               <div className="text-xs text-slate-500">
                 {u.email} · {ROLE_LABEL[u.role]}
               </div>
+              {active.length > 1 && u.isActive && u.role !== 'owner' && (
+                <select
+                  aria-label={`Sede de ${u.name}`}
+                  title="Lo que esta persona reciba queda en su sede"
+                  className="mt-1 rounded border border-slate-300 bg-white px-1 py-0.5 text-xs"
+                  value={u.siteId ?? ''}
+                  onChange={(e) => update(u, { siteId: e.target.value || null })}
+                >
+                  <option value="">Sin sede fija</option>
+                  {active.map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}
+                </select>
+              )}
             </div>
             {u.role !== 'owner' && (
-              <Button variant="ghost" onClick={() => toggle(u)}>
+              <Button variant="ghost" onClick={() => update(u, { isActive: !u.isActive })}>
                 {u.isActive ? 'Desactivar' : 'Activar'}
               </Button>
             )}

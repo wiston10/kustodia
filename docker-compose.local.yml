@@ -6,6 +6,11 @@ services:
     # kustodia_internal es "internal" y Docker no publica puertos en esas redes; "local" sí lo permite.
     networks: [kustodia_internal, local]
 
+  api:
+    environment:
+      # En local se puede probar la compra sin claves de Stripe ni Wompi
+      BILLING_SIMULATED: ${BILLING_SIMULATED:-true}
+
   web:
     ports:
       - "127.0.0.1:3000:80"

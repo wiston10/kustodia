@@ -1,10 +1,22 @@
+import type { Branding } from './branding';
+import type { GeoPoint } from './location';
 /** Contratos de datos entre la API y la web. Fechas en ISO 8601 (UTC). */
 
 export type Sector = 'educacion' | 'empresa' | 'salud' | 'eventos' | 'municipio' | 'coworking' | 'otro';
 export type Plan = 'gratis' | 'basico' | 'pro' | 'empresarial';
 export type UserRole = 'owner' | 'admin' | 'operador' | 'consulta';
-export type AssetStatus = 'disponible' | 'prestado' | 'mantenimiento' | 'baja';
+export type AssetStatus = 'disponible' | 'prestado' | 'mantenimiento' | 'traslado' | 'baja';
 export type Condition = 'bueno' | 'regular' | 'danado';
+export type DamageType = 'golpes' | 'incompleto' | 'no_funciona' | 'humedad' | 'suciedad' | 'otro';
+export const DAMAGE_LABEL: Record<DamageType, string> = {
+  golpes: 'Golpes o rayones',
+  incompleto: 'Falta una pieza o accesorio',
+  no_funciona: 'No funciona',
+  humedad: 'Humedad o líquidos',
+  suciedad: 'Sucio',
+  otro: 'Otro daño',
+};
+export const DAMAGE_TYPES = Object.keys(DAMAGE_LABEL) as DamageType[];
 export type ReservationStatus = 'activa' | 'cumplida' | 'cancelada';
 export type SanctionKind = 'bloqueo' | 'advertencia';
 
@@ -16,6 +28,32 @@ export interface Organization {
   plan: Plan;
   assetLimit: number;
   policy: LoanPolicy;
+  billing: OrgBilling;
+  branding: Branding;
+}
+
+export type BillingProvider = 'stripe' | 'wompi' | 'simulado';
+/** ninguna: plan gratis o asignado a mano; prueba; activa: pagada; cancelada: pagada pero no se renovará. */
+export type BillingStatus = 'ninguna' | 'prueba' | 'activa' | 'cancelada';
+
+export interface OrgBilling {
+  status: BillingStatus;
+  provider: BillingProvider | null;
+  /** Hasta cuándo está pagado el plan o dura la prueba. null = sin vencimiento. */
+  until: string | null;
+  trialUsed: boolean;
+}
+
+export interface Payment {
+  id: string;
+  provider: BillingProvider;
+  reference: string;
+  plan: Plan;
+  months: number;
+  amountCop: number;
+  status: 'pendiente' | 'aprobado' | 'rechazado';
+  createdAt: string;
+  paidAt: string | null;
 }
 
 export interface LoanPolicy {
@@ -40,6 +78,30 @@ export interface User {
   name: string;
   role: UserRole;
   isActive: boolean;
+  /** Sede donde trabaja; null = cualquiera. */
+  siteId: string | null;
+}
+
+export interface Site {
+  id: string;
+  name: string;
+  address: string | null;
+  isActive: boolean;
+  assets?: number;
+}
+
+export interface Transfer {
+  id: string;
+  fromSiteId: string;
+  fromName: string;
+  toSiteId: string;
+  toName: string;
+  status: 'en_transito' | 'recibido' | 'cancelado';
+  notes: string | null;
+  createdAt: string;
+  createdByName: string | null;
+  closedAt: string | null;
+  items: Array<{ assetId: string; code: string; name: string; receivedAt: string | null }>;
 }
 
 export interface Borrower {
@@ -49,6 +111,8 @@ export interface Borrower {
   email?: string | null;
   phone?: string | null;
   groupName?: string | null;
+  /** Número del carnet, si no es el mismo código. */
+  cardCode?: string | null;
   isActive: boolean;
   notes?: string | null;
   /** Fin del bloqueo vigente más largo, si existe. */
@@ -61,6 +125,12 @@ export interface AssetCategory {
   name: string;
   defaultLoanHours: number;
   requiresPhotos: boolean;
+  /** Pedir la firma de quien recibe al entregar. */
+  requiresSignature: boolean;
+  /** Tomar una foto de quien recoge. */
+  requiresPersonPhoto: boolean;
+  /** Solo se entrega con el visto bueno de un administrador. */
+  requiresApproval: boolean;
 }
 
 export interface Asset {
@@ -73,6 +143,8 @@ export interface Asset {
   model?: string | null;
   serial?: string | null;
   location?: string | null;
+  siteId: string | null;
+  siteName?: string | null;
   status: AssetStatus;
   condition: Condition;
   value?: number | null;
@@ -96,6 +168,12 @@ export interface Loan {
   conditionIn: Condition | null;
   photosOut: string[];
   photosIn: string[];
+  damages: DamageType[];
+  /** Si hay firma; la imagen solo viene en el detalle del préstamo. */
+  hasSignature: boolean;
+  signatureOut?: string | null;
+  /** Solo en el detalle: foto de quien recogió. */
+  personPhoto?: string | null;
   notesOut?: string | null;
   notesIn?: string | null;
   recordedOffline: boolean;
@@ -107,8 +185,10 @@ export interface Reservation {
   id: string;
   assetId: string;
   assetName?: string;
+  assetCode?: string;
   borrowerId: string;
   borrowerName?: string;
+  borrowerCode?: string;
   startsAt: string;
   endsAt: string;
   status: ReservationStatus;
@@ -129,6 +209,10 @@ export interface Sanction {
 export interface MaintenanceRecord {
   id: string;
   assetId: string;
+  kind: 'correctivo' | 'preventivo';
+  provider: string | null;
+  photos: string[];
+  loanId: string | null;
   reason: string;
   resolution: string | null;
   cost: number | null;
@@ -154,7 +238,12 @@ export type AssetEventType =
   | 'MANTENIMIENTO_INICIO'
   | 'MANTENIMIENTO_FIN'
   | 'DADO_DE_BAJA'
-  | 'RESERVADO';
+  | 'RESERVADO'
+  | 'RENOVADO'
+  | 'TRASLADO_SALIDA'
+  | 'TRASLADO_LLEGADA'
+  | 'SALIO_DE_ZONA'
+  | 'VOLVIO_A_ZONA';
 
 /** Operación hecha en el escáner, posiblemente sin internet, que se sincroniza luego. */
 export type OfflineOperation =
@@ -168,6 +257,9 @@ export type OfflineOperation =
       condition?: Condition;
       notes?: string;
       photos?: string[];
+      signature?: string;
+      personPhoto?: string;
+      position?: GeoPoint;
     }
   | {
       type: 'return';
@@ -175,7 +267,9 @@ export type OfflineOperation =
       occurredAt: string;
       assetCode: string;
       condition?: Condition;
+      damages?: DamageType[];
       notes?: string;
+      position?: GeoPoint;
       photos?: string[];
     };
 
@@ -194,4 +288,19 @@ export interface DashboardStats {
   overdueLoans: number;
   blockedBorrowers: number;
   loansLast30Days: number;
+}
+
+/** Copia reducida que guarda el celular para escanear sin internet. */
+export interface OfflineAsset {
+  code: string;
+  name: string;
+  status: AssetStatus;
+  categoryId: string | null;
+  holder: string | null;
+}
+export interface OfflineSnapshot {
+  at: string;
+  assets: OfflineAsset[];
+  borrowers: Array<{ code: string; cardCode?: string | null; fullName: string; blocked: boolean }>;
+  categories: AssetCategory[];
 }

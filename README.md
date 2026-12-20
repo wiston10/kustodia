@@ -24,19 +24,28 @@ Kustodia resuelve lo mismo en todos: **entregar, recibir y rendir cuentas en dos
 5. [Pruebas y calidad](#pruebas-y-calidad)
 6. [Solución de problemas](#solución-de-problemas)
 7. [Despliegue en AWS](#despliegue-en-aws)
-8. [Referencia de la API](#referencia-de-la-api)
-9. [Seguridad](#seguridad)
+8. [Cobro en línea](#cobro-en-línea)
+9. [Avisos](#avisos)
+10. [API pública y webhooks](#api-pública-y-webhooks)
+11. [Referencia de la API](#referencia-de-la-api)
+12. [Seguridad](#seguridad)
 
 ## Qué hace
 
 | Función | Detalle |
 |---|---|
 | **QR por activo y por persona** | `A:<código>` y `P:<código>`. Préstamo y devolución en dos escaneos desde el celular. |
-| **Funciona sin internet** | El escáner guarda las operaciones y las sincroniza al volver la conexión, sin duplicarlas. |
+| **Funciona sin internet** | La app abre sin conexión, reconoce activos y personas con una copia local, guarda las operaciones y las sincroniza al volver, sin duplicarlas. |
 | **Reglas por organización** | Máximo de préstamos por persona, minutos de gracia y bloqueo automático por retraso. |
-| **Reservas** | Impiden que otra persona se lleve el activo en ese horario. |
-| **Fotos del estado** | Al entregar y al recibir; obligatorias por categoría si se quiere. |
-| **Mantenimiento** | Lo que vuelve dañado pasa solo a mantenimiento, con registro de arreglo y costo. |
+| **Reservas** | Calendario mensual. Impiden que otra persona se lleve el activo en ese horario. |
+| **Fotos, daños y firma** | Fotos al entregar y al recibir, lista de daños y firma de quien recibe, obligatorias por categoría si se quiere. Todo queda en un acta imprimible. |
+| **Mantenimiento** | Lo que vuelve dañado pasa solo a mantenimiento, con registro de arreglo, taller, fotos y costo. |
+| **Varias sedes** | Activos por sede y traslados con despacho y recepción, completa o por partes. |
+| **Avisos** | Correo y WhatsApp antes y después del vencimiento. |
+| **Informes** | Métricas de uso, retrasos y pérdidas; descargas en Excel y PDF; registro de quién hizo qué. |
+| **Importación** | Activos y personas desde Excel o CSV, con revisión antes de guardar. |
+| **Registro y pagos** | Cada cliente crea su cuenta, prueba gratis y paga con Wompi o Stripe. |
+| **Integraciones** | API con llaves y permisos, y webhooks firmados. |
 | **Historial completo** | Quién tuvo cada activo, cuándo y en qué estado lo devolvió. |
 | **Multi-organización** | Plantillas por sector, límite de activos por plan y consola de super admin. |
 | **Acceso seguro** | Clave dinámica de 4 dígitos en el login y entrada con Face ID, Touch ID o huella. |
@@ -136,7 +145,7 @@ docker start kustodia-db
 npm run migrate
 ```
 
-Verás `==> aplicando 001_init.sql`, `002_platform.sql`, `003_passkeys.sql` y al final `Migraciones al día.`
+Verás `==> aplicando 001_init.sql` y las que siguen, y al final `Migraciones al día.`
 
 ### 6. Arrancar la API y la web
 
@@ -216,7 +225,7 @@ La CI de GitHub (`.github/workflows/ci.yml`) levanta Postgres y ejecuta tipos, t
 |---|---|---|
 | `ECONNREFUSED 127.0.0.1:5433` | La base de datos no está corriendo. | `docker start kustodia-db` |
 | `password authentication failed` (código `28P01`) | La clave de `DATABASE_URL` no coincide con la del contenedor. | Iguala las claves en `.env`, o recrea el contenedor con `docker rm -f kustodia-db` y repite el paso 4. |
-| `column "is_active" does not exist` o error 500 al iniciar sesión | Faltan migraciones. | `npm run migrate` |
+| `column ... does not exist` o error 500 al iniciar sesión | Faltan migraciones. | `npm run migrate` |
 | `API_JWT_SECRET debe tener al menos 32 caracteres` | Secreto vacío o corto. | Genera uno con `openssl rand -hex 32`. |
 | `El registro de nuevas organizaciones está deshabilitado` | `ALLOW_SIGNUP=false`. | Ponlo en `true` y reinicia la API. |
 | `Unsupported URL Type "workspace:"` | Versión vieja del repo. | Actualiza el repo y corre `npm install`. |
@@ -257,7 +266,7 @@ Crea el servicio en App Runner con esa imagen y esta configuración:
 |---|---|
 | Puerto | `4000` |
 | Health check | HTTP, ruta `/api/v1/health` |
-| Variables | `DATABASE_URL`, `API_JWT_SECRET`, `API_JWT_EXPIRES_IN`, `ALLOW_SIGNUP`, `API_PORT=4000`, `WEBAUTHN_RP_ID` y `WEBAUTHN_ORIGIN` (dominio de Amplify) |
+| Variables | `DATABASE_URL`, `API_JWT_SECRET`, `API_JWT_EXPIRES_IN`, `ALLOW_SIGNUP`, `API_PORT=4000`, `WEBAUTHN_RP_ID`, `WEBAUTHN_ORIGIN` y `APP_URL` (dominio de Amplify), más las de [cobro](#cobro-en-línea) y [avisos](#avisos) que uses |
 
 Al arrancar, la API aplica las migraciones sola. Para crear el super admin en AWS, ejecuta
 `node dist/createSuperadmin.js` con las variables `SUPERADMIN_*` y la `DATABASE_URL` de RDS.
@@ -289,6 +298,114 @@ Al arrancar, la API aplica las migraciones sola. Para crear el super admin en AW
 
 En un servidor propio con Traefik, `docker compose up -d --build` levanta la base, la API y la web.
 
+Para probarlo en tu equipo, en http://localhost:3000 y con pagos simulados:
+
+```bash
+docker compose -f docker-compose.yml -f docker-compose.local.yml up -d --build
+```
+
+La API usa dos redes: `kustodia_internal`, donde está la base, y `salida`, que solo le sirve para llegar a internet (pagos, avisos y
+webhooks).
+
+> [!NOTE]
+> La API corre tareas cada minuto: vence planes, envía avisos y entrega webhooks. En un servicio que se duerme sin
+> tráfico, como App Runner con la CPU pausada, esas tareas se atrasan hasta la siguiente petición.
+
+## Cobro en línea
+
+Los planes están en `packages/shared/src/plans.ts` y los precios se cambian con `PLAN_PRICES_COP`. La prueba gratis dura
+14 días. Al vencer un plan hay 3 días de gracia y luego la organización pasa a Gratis: no se borra nada, solo deja de
+poder agregar activos por encima de su límite.
+
+| Variable | Para qué |
+|---|---|
+| `APP_URL` | Dirección pública de la web. Los pagos regresan ahí. |
+| `BILLING_SIMULATED` | `true` aprueba todos los pagos sin cobrar. Solo para probar: con claves reales la API no arranca. |
+| `WOMPI_PUBLIC_KEY`, `WOMPI_INTEGRITY_SECRET`, `WOMPI_EVENTS_SECRET` | Panel de Wompi, sección de desarrolladores. Con claves `pub_test_` es modo de prueba. |
+| `STRIPE_SECRET_KEY`, `STRIPE_WEBHOOK_SECRET` | Panel de Stripe. Con claves `sk_test_` es modo de prueba. |
+
+Configura estas direcciones en cada pasarela:
+
+- Wompi, URL de eventos: `{APP_URL}/api/v1/billing/webhooks/wompi`
+- Stripe, webhook: `{APP_URL}/api/v1/billing/webhooks/stripe`
+
+Wompi cobra un mes cada vez que el cliente paga. Stripe renueva solo.
+
+## Lector de carnet
+
+En **Escanear** y en **Personas → Leer carnet** se puede identificar a alguien de tres maneras:
+
+- **Cámara:** lee QR y códigos de barras (Code 128, Code 39, Codabar, EAN, PDF417 y otros). De la cédula colombiana con
+  código PDF417 toma solo el documento y el nombre; la fecha de nacimiento, el RH y las huellas no se leen ni se guardan.
+- **Lector USB o Bluetooth:** cualquiera que funcione como teclado y termine con Enter. No hay que tocar ningún campo.
+- **Foto:** lee el nombre, el documento y el programa impresos. El reconocimiento corre en el navegador (archivos en
+  `/ocr`, unos 6 MB la primera vez): la foto no sale del equipo. Siempre hay que revisar los datos antes de guardar.
+
+Si el número del carnet no es el documento, queda en `cardCode` y sirve igual para prestar. Un carnet desconocido se puede
+vincular a una persona que ya existe. La cámara exige `https` (o `localhost`).
+
+## Avisos
+
+Cada organización los enciende en **Ajustes → Avisos** y elige con cuánta anticipación. Con `NOTIFY_MODE=simulado` quedan
+registrados pero no sale ningún mensaje; con `NOTIFY_MODE=real` se envían.
+
+- **Correo:** completa `SMTP_HOST`, `SMTP_PORT`, `SMTP_USER`, `SMTP_PASS` y `SMTP_FROM`.
+- **WhatsApp:** usa la API oficial de Meta (`WHATSAPP_TOKEN` y `WHATSAPP_PHONE_ID`). Meta exige dos plantillas aprobadas,
+  con cuatro parámetros en este orden: persona, activo, fecha y organización.
+
+  | Plantilla | Texto sugerido |
+  |---|---|
+  | `kustodia_por_vencer` | Hola, {{1}}. Recuerda devolver {{2}} a más tardar el {{3}}. Gracias, {{4}}. |
+  | `kustodia_vencido` | Hola, {{1}}. La devolución de {{2}} venció el {{3}}. Devuélvelo cuanto antes a {{4}}. |
+
+Las personas deben haber aceptado recibir mensajes: pide esa autorización al registrarlas.
+
+## API pública y webhooks
+
+En **Ajustes → API para otros sistemas** se crean llaves con uno de tres permisos: lectura, operación o gestión. Ninguna
+puede tocar el equipo, los pagos, las reglas, las llaves ni los webhooks.
+
+```bash
+curl -H "Authorization: Bearer $KUSTODIA_API_KEY" https://tu-dominio/api/v1/assets
+```
+
+La descripción completa está en `/api/v1/openapi.json`. Cada llave admite 120 peticiones por minuto (por cada copia de la API).
+
+Los webhooks hacen `POST` con JSON a tu servidor:
+
+```json
+{
+  "id": "evt_120",
+  "evento": "prestamo.creado",
+  "fecha": "2026-12-16T15:00:00.000Z",
+  "datos": {
+    "activo": { "id": "…", "codigo": "PORT-0001", "nombre": "Portátil" },
+    "persona": { "id": "…", "codigo": "1001", "nombre": "Ana" },
+    "prestamoId": "…",
+    "detalle": {}
+  }
+}
+```
+
+La cabecera `X-Kustodia-Signature` trae `t=<segundos>,v1=<firma>`. Compruébala con el secreto que se muestra al crear el
+webhook, sobre el cuerpo tal como llegó:
+
+```js
+import { createHmac, timingSafeEqual } from 'node:crypto';
+
+function esDeKustodia(cabecera, cuerpo, secreto) {
+  const { t, v1 } = Object.fromEntries(cabecera.split(',').map((p) => p.split('=')));
+  const firma = createHmac('sha256', secreto).update(`${t}.${cuerpo}`).digest();
+  const recibida = Buffer.from(v1, 'hex');
+  const reciente = Math.abs(Date.now() / 1000 - Number(t)) < 300;
+  return reciente && recibida.length === firma.length && timingSafeEqual(recibida, firma);
+}
+```
+
+Responde con un código 2xx en menos de 10 segundos. Si no, se reintenta 7 veces durante casi dos días. Un mismo aviso puede
+llegar más de una vez y en otro orden: usa `id` para no procesarlo dos veces. Tras 5 avisos seguidos sin entregar, el
+webhook se apaga solo. Las direcciones deben ser `https` y públicas; `WEBHOOKS_ALLOW_PRIVATE=true` lo permite en desarrollo.
+
 ## Referencia de la API
 
 Todas las rutas cuelgan de `/api/v1`.
@@ -297,13 +414,18 @@ Todas las rutas cuelgan de `/api/v1`.
 |---|---|
 | Sesión | `POST /auth/register`, `POST /auth/login`, `GET /auth/me` |
 | Organización | `GET/PATCH /organization`, `GET/POST/PATCH /users`, `GET/POST/PATCH /categories` |
-| Activos | `GET/POST /assets`, `GET/PATCH /assets/:id`, `GET /assets/by-code/:code`, `POST /assets/:id/retire`, `GET /assets/:id/history` |
+| Activos | `GET/POST /assets`, `GET/PATCH /assets/:id`, `GET /assets/by-code/:code`, `POST /assets/import`, `POST /assets/:id/retire`, `GET /assets/:id/history` |
 | Personas | `GET/POST /borrowers`, `POST /borrowers/import`, `GET/PATCH /borrowers/:id`, `GET /borrowers/by-code/:code` |
 | Préstamos | `POST /loans/checkout`, `POST /loans/return`, `POST /loans/sync`, `GET /loans?status=open\|overdue\|closed`, `GET /loans/:id` |
-| Reservas | `GET/POST /reservations`, `POST /reservations/:id/cancel` |
+| Reservas | `GET /calendar`, `GET/POST /reservations`, `POST /reservations/:id/cancel` |
 | Sanciones | `GET/POST /sanctions`, `POST /sanctions/:id/lift` |
-| Mantenimiento | `POST /assets/:id/maintenance`, `POST /maintenance/:id/close`, `GET /maintenance` |
-| Panel | `GET /dashboard` |
+| Mantenimiento | `POST /assets/:id/maintenance`, `POST /maintenance/:id/close`, `GET /maintenance`, `GET /assets/:id/maintenance` |
+| Panel e informes | `GET /dashboard`, `GET /metrics`, `GET /reports/:type?format=xlsx\|pdf`, `GET /audit` |
+| Sedes | `GET/POST /sites`, `PATCH /sites/:id`, `GET/POST /transfers`, `POST /transfers/:id/receive`, `POST /transfers/:id/cancel` |
+| Cobro | `GET /public/plans`, `GET /billing`, `POST /billing/trial`, `POST /billing/checkout`, `POST /billing/confirm`, `POST /billing/change-plan`, `POST /billing/portal` |
+| Avisos | `GET/PATCH /notifications/settings`, `POST /notifications/test`, `GET /notifications` |
+| Integraciones | `GET/POST /api-keys`, `DELETE /api-keys/:id`, `GET/POST /webhooks`, `PATCH/DELETE /webhooks/:id`, `POST /webhooks/:id/test`, `GET /webhooks/:id/deliveries`, `GET /openapi.json` |
+| Sin conexión | `GET /offline/snapshot`, `POST /loans/sync` |
 | Face ID / huella | `GET /auth/passkeys`, `POST /auth/passkeys/register/options`, `POST /auth/passkeys/register/verify`, `DELETE /auth/passkeys/:id`, `POST /auth/passkeys/login/options`, `POST /auth/passkeys/login/verify` |
 | Clave dinámica | `POST /auth/dynamic-code` |
 | Plataforma | `POST /platform/login`, `GET /platform/me`, `GET /platform/organizations`, `PATCH /platform/organizations/:id` |
@@ -317,4 +439,8 @@ Todas las rutas cuelgan de `/api/v1`.
 - El rol y el estado del usuario se leen de la base en cada petición: desactivar a alguien o suspender su
   organización corta el acceso al instante.
 - La sesión del super admin está separada de la de las organizaciones y dura 4 horas.
+- Cada cambio queda en un registro de auditoría que la base de datos no deja editar ni borrar. No guarda claves, fotos ni firmas.
+- De las llaves de API solo se guarda su huella (SHA-256). Una llave nunca puede más que quien la creó.
+- Los webhooks no pueden apuntar a la red interna ni siguen redirecciones.
+- La copia para trabajar sin conexión solo lleva códigos y nombres, y se borra al salir.
 - Ningún secreto va en el código: todo sale del `.env`, y la CI busca secretos con gitleaks.

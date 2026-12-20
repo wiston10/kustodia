@@ -7,6 +7,7 @@ import { AppError } from '../lib/errors';
 import { hashPassword, passwordPolicyError } from '../lib/password';
 import { ROLES } from '../plugins/auth';
 import { ctxOf, idParam } from './context';
+import { resolveSite } from './sites';
 import { toCategory, toOrg, toUser } from './mappers';
 
 const policyPatch = z
@@ -25,15 +26,19 @@ const userBody = z.object({
   name: z.string().trim().min(2).max(120),
   role: z.enum(['admin', 'operador', 'consulta']),
   password: z.string().min(1).max(200),
+  siteId: z.string().uuid().nullish(),
 });
 const userPatch = z
-  .object({ name: z.string().trim().min(2).max(120), role: z.enum(['admin', 'operador', 'consulta']), isActive: z.boolean() })
+  .object({ name: z.string().trim().min(2).max(120), role: z.enum(['admin', 'operador', 'consulta']), isActive: z.boolean(), siteId: z.string().uuid().nullable() })
   .partial();
 
 const categoryBody = z.object({
   name: z.string().trim().min(1).max(80),
   defaultLoanHours: z.number().int().min(1).max(24 * 365),
   requiresPhotos: z.boolean().default(false),
+  requiresSignature: z.boolean().default(false),
+  requiresPersonPhoto: z.boolean().default(false),
+  requiresApproval: z.boolean().default(false),
 });
 
 /** Organización, políticas, usuarios del equipo y categorías. */
@@ -67,10 +72,11 @@ export async function organizationRoutes(app: FastifyInstance, { db, bcryptRound
     }
     const err = passwordPolicyError(body.password);
     if (err) throw new AppError('BAD_REQUEST', err);
+    const siteId = body.siteId ? await resolveSite(db.pool, ctxOf(req), body.siteId) : null;
     try {
       const { rows } = await db.pool.query(
-        'INSERT INTO users (org_id, email, name, role, password_hash) VALUES ($1,$2,$3,$4,$5) RETURNING *',
-        [req.user.orgId, body.email, body.name, body.role, await hashPassword(body.password, bcryptRounds)]
+        'INSERT INTO users (org_id, email, name, role, password_hash, site_id) VALUES ($1,$2,$3,$4,$5,$6) RETURNING *',
+        [req.user.orgId, body.email, body.name, body.role, await hashPassword(body.password, bcryptRounds), siteId]
       );
       reply.code(201);
       return toUser(rows[0]);
@@ -88,10 +94,12 @@ export async function organizationRoutes(app: FastifyInstance, { db, bcryptRound
     if (target.role === 'owner') throw new AppError('FORBIDDEN', 'No se puede modificar al dueño de la organización.');
     if (body.role === 'admin' && req.user.role !== 'owner') throw new AppError('FORBIDDEN', 'Solo el dueño puede nombrar administradores.');
     if (target.role === 'admin' && req.user.role !== 'owner') throw new AppError('FORBIDDEN', 'Solo el dueño puede modificar administradores.');
+    if (body.siteId) await resolveSite(db.pool, ctxOf(req), body.siteId);
     const { rows } = await db.pool.query(
-      `UPDATE users SET name = coalesce($3, name), role = coalesce($4, role), is_active = coalesce($5, is_active)
+      `UPDATE users SET name = coalesce($3, name), role = coalesce($4, role), is_active = coalesce($5, is_active),
+              site_id = CASE WHEN $6 THEN $7::uuid ELSE site_id END
         WHERE id = $1 AND org_id = $2 RETURNING *`,
-      [id, req.user.orgId, body.name ?? null, body.role ?? null, body.isActive ?? null]
+      [id, req.user.orgId, body.name ?? null, body.role ?? null, body.isActive ?? null, body.siteId !== undefined, body.siteId ?? null]
     );
     return toUser(rows[0]);
   });
@@ -106,8 +114,8 @@ export async function organizationRoutes(app: FastifyInstance, { db, bcryptRound
     const body = categoryBody.parse(req.body);
     try {
       const { rows } = await db.pool.query(
-        'INSERT INTO asset_categories (org_id, name, default_loan_hours, requires_photos) VALUES ($1,$2,$3,$4) RETURNING *',
-        [ctxOf(req).orgId, body.name, body.defaultLoanHours, body.requiresPhotos]
+        'INSERT INTO asset_categories (org_id, name, default_loan_hours, requires_photos, requires_signature, requires_person_photo, requires_approval) VALUES ($1,$2,$3,$4,$5,$6,$7) RETURNING *',
+        [ctxOf(req).orgId, body.name, body.defaultLoanHours, body.requiresPhotos, body.requiresSignature, body.requiresPersonPhoto, body.requiresApproval]
       );
       reply.code(201);
       return toCategory(rows[0]);
@@ -119,12 +127,17 @@ export async function organizationRoutes(app: FastifyInstance, { db, bcryptRound
 
   app.patch('/categories/:id', { preHandler: app.requireAuth(ROLES.manage) }, async (req) => {
     const { id } = idParam.parse(req.params);
-    const body = categoryBody.partial().parse(req.body);
+    // Aquí no sirven los valores por defecto: lo que no venga debe quedar como estaba.
+    const body = z
+      .object({ name: categoryBody.shape.name, defaultLoanHours: categoryBody.shape.defaultLoanHours, requiresPhotos: z.boolean(), requiresSignature: z.boolean(), requiresPersonPhoto: z.boolean(), requiresApproval: z.boolean() })
+      .partial()
+      .parse(req.body);
     const { rows } = await db.pool.query(
       `UPDATE asset_categories SET name = coalesce($3, name), default_loan_hours = coalesce($4, default_loan_hours),
-              requires_photos = coalesce($5, requires_photos)
+              requires_photos = coalesce($5, requires_photos), requires_signature = coalesce($6, requires_signature),
+              requires_person_photo = coalesce($7, requires_person_photo), requires_approval = coalesce($8, requires_approval)
         WHERE id = $1 AND org_id = $2 RETURNING *`,
-      [id, req.user.orgId, body.name ?? null, body.defaultLoanHours ?? null, body.requiresPhotos ?? null]
+      [id, req.user.orgId, body.name ?? null, body.defaultLoanHours ?? null, body.requiresPhotos ?? null, body.requiresSignature ?? null, body.requiresPersonPhoto ?? null, body.requiresApproval ?? null]
     );
     if (!rows[0]) throw new AppError('NOT_FOUND', 'Categoría no encontrada.');
     return toCategory(rows[0]);

@@ -4,14 +4,22 @@ import type { FastifyReply, FastifyRequest } from 'fastify';
 import type { UserRole } from '@kustodia/shared';
 import { AppError } from '../lib/errors';
 import type { Db } from '../db/db';
+import { KEY_PREFIX, type KeyAuth } from '../modules/apiKeys';
 
 export interface TokenClaims {
   sub: string;
   orgId: string;
   role: UserRole;
   name: string;
-  /** Solo en tokens de super admin de la plataforma. */
-  kind?: 'platform';
+  /** Sin valor: alguien del equipo. Con valor: super admin, llave de API, prestatario en el portal (`sub` es la persona) o kiosco. */
+  kind?: 'platform' | 'api' | 'portal' | 'kiosco';
+  /** Solo en peticiones con llave de API; `sub` es entonces la persona que la creó. */
+  apiKeyId?: string;
+  /** Solo en sesiones del portal: cuándo empezó, en milisegundos. */
+  since?: number;
+  /** Solo en kioscos. */
+  siteId?: string;
+  orgName?: string;
 }
 
 declare module '@fastify/jwt' {
@@ -37,17 +45,23 @@ export const ROLES = {
   read: ['owner', 'admin', 'operador', 'consulta'] as UserRole[],
 };
 
-export default fp<{ secret: string; expiresIn: string; db: Db }>(async (app, opts) => {
+export default fp<{ secret: string; expiresIn: string; db: Db; keyAuth: KeyAuth }>(async (app, opts) => {
   await app.register(fastifyJwt, { secret: opts.secret, sign: { expiresIn: opts.expiresIn } });
 
   app.decorate('requireAuth', (roles?: UserRole[]) => {
     return async (req: FastifyRequest, _reply: FastifyReply) => {
+      const bearer = req.headers.authorization?.replace(/^Bearer\s+/i, '');
+      if (bearer?.startsWith(KEY_PREFIX)) {
+        req.user = await opts.keyAuth(bearer, req.routeOptions.url);
+        if (roles && !roles.includes(req.user.role)) throw new AppError('FORBIDDEN', 'El permiso de esta llave no alcanza para esta acción.');
+        return;
+      }
       try {
         await req.jwtVerify();
       } catch {
         throw new AppError('UNAUTHORIZED', 'Sesión inválida o vencida. Inicia sesión de nuevo.');
       }
-      if (req.user.kind === 'platform') throw new AppError('FORBIDDEN', 'Usa una cuenta de la organización.');
+      if (req.user.kind) throw new AppError('FORBIDDEN', 'Usa una cuenta de la organización.');
       // El rol y el estado se leen de la base: un usuario desactivado (o su organización suspendida) pierde acceso de inmediato.
       const { rows } = await opts.db.pool.query(
         `SELECT u.role, u.is_active AND o.is_active AS is_active

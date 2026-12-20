@@ -24,7 +24,7 @@ export async function dashboardRoutes(app: FastifyInstance, { db, clock }: { db:
       db.pool.query(`SELECT count(*)::int n FROM loans WHERE org_id = $1 AND checked_out_at > $2`, [orgId, new Date(now.getTime() - 30 * 86_400_000)]),
       db.pool.query(`${LOAN_SELECT} WHERE l.org_id = $1 AND l.returned_at IS NULL AND l.due_at < $2 ORDER BY l.due_at LIMIT 10`, [orgId, now]),
     ]);
-    const assets: Record<AssetStatus, number> = { disponible: 0, prestado: 0, mantenimiento: 0, baja: 0 };
+    const assets: Record<AssetStatus, number> = { disponible: 0, prestado: 0, mantenimiento: 0, traslado: 0, baja: 0 };
     for (const r of statusRows.rows) assets[r.status as AssetStatus] = r.n;
     const stats: DashboardStats = {
       assets,

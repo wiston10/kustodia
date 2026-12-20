@@ -1,12 +1,18 @@
 import type { FastifyRequest } from 'fastify';
 import { z } from 'zod';
+import { ROLES } from '../plugins/auth';
 
 /** Organización y usuario de la petición; todas las consultas se filtran por orgId. */
 export interface Ctx {
   orgId: string;
-  userId: string;
+  /** null cuando no hay una persona del equipo detrás, como en un kiosco. */
+  userId: string | null;
+  /** Administra: puede entregar sin visto bueno. */
+  canApprove: boolean;
+  /** Sede donde ocurre la operación, si no es la del usuario. */
+  siteId?: string | null;
 }
-export const ctxOf = (req: FastifyRequest): Ctx => ({ orgId: req.user.orgId, userId: req.user.sub });
+export const ctxOf = (req: FastifyRequest): Ctx => ({ orgId: req.user.orgId, userId: req.user.sub, canApprove: ROLES.manage.includes(req.user.role) });
 
 export const idParam = z.object({ id: z.string().uuid('Identificador inválido') });
 

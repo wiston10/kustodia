@@ -19,6 +19,8 @@ interface PlatformOrg {
   assets: number;
   openLoans: number;
   ownerEmail: string | null;
+  billingStatus: 'ninguna' | 'prueba' | 'activa' | 'cancelada';
+  planUntil: string | null;
 }
 
 async function call<T>(path: string, opts: { method?: string; body?: unknown } = {}): Promise<T> {
@@ -173,6 +175,11 @@ function Organizations({ onUnauthorized }: { onUnauthorized: () => void }) {
                   <select className={inputCls} value={o.plan} onChange={(e) => update(o.id, { plan: e.target.value as PlatformOrg['plan'] })}>
                     {PLANS.map((p) => <option key={p} value={p}>{p}</option>)}
                   </select>
+                  {o.planUntil && (
+                    <div className="mt-1 text-xs text-slate-500">
+                      {{ ninguna: '', prueba: 'Prueba', activa: 'Pagado', cancelada: 'Cancelado' }[o.billingStatus]} hasta {new Date(o.planUntil).toLocaleDateString()}
+                    </div>
+                  )}
                 </td>
                 <td className="p-3">
                   <input

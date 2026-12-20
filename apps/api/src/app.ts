@@ -3,6 +3,7 @@ import cors from '@fastify/cors';
 import helmet from '@fastify/helmet';
 import rateLimit from '@fastify/rate-limit';
 import { ZodError } from 'zod';
+import { DEFAULT_PLAN_PRICES_COP } from '@kustodia/shared';
 import type { Db } from './db/db';
 import { AppError } from './lib/errors';
 import { systemClock, type Clock } from './lib/clock';
@@ -11,13 +12,42 @@ import authPlugin from './plugins/auth';
 import { authRoutes } from './modules/auth';
 import { organizationRoutes } from './modules/organization';
 import { assetRoutes } from './modules/assets';
+import { importRoutes } from './modules/imports';
+import { siteRoutes } from './modules/sites';
 import { borrowerRoutes } from './modules/borrowers';
 import { createLoanService, loanRoutes } from './modules/loans';
+import { assistantRoutes, type AssistantConfig } from './modules/assistant';
+import { createInsights, insightRoutes } from './modules/insights';
+import { brandingRoutes } from './modules/branding';
+import { createPrivacy, privacyRoutes } from './modules/privacy';
+import { createLockers, lockerRoutes } from './modules/lockers';
+import { locationRoutes, purgePositions } from './modules/location';
+import { kioskRoutes } from './modules/kiosk';
+import { portalRoutes } from './modules/portal';
+import { createDecisions, requestRoutes } from './modules/requests';
 import { reservationRoutes } from './modules/reservations';
 import { dashboardRoutes } from './modules/dashboard';
+import { auditHook, auditRoutes } from './modules/audit';
+import { offlineRoutes } from './modules/offline';
+import { reportRoutes } from './modules/reports';
+import { apiKeyRoutes, createKeyAuth } from './modules/apiKeys';
+import { createWebhookSender, webhookRoutes } from './modules/webhooks';
+import { openapi } from './openapi';
 import { platformRoutes } from './modules/platform';
 import { passkeyRoutes, type WebAuthnConfig } from './modules/passkeys';
+import { billingRoutes, createBillingService, type BillingConfig } from './modules/billing';
+import { createNotifier, notificationRoutes } from './modules/notifications';
+import { createMessenger, type Messenger } from './lib/messenger';
+import { expirePlans } from './modules/planService';
+import { createJobs, type Jobs } from './jobs';
 import { DynamicCodes } from './lib/challenges';
+
+declare module 'fastify' {
+  interface FastifyInstance {
+    /** Tareas periódicas: el servidor las arranca, los tests las corren a mano. */
+    jobs: Jobs;
+  }
+}
 
 export interface AppDeps {
   db: Db;
@@ -31,6 +61,13 @@ export interface AppDeps {
   /** Exigir la clave dinámica en el login (por defecto sí). */
   requireDynamicCode?: boolean;
   webauthn?: WebAuthnConfig;
+  billing?: BillingConfig;
+  /** Canales de aviso; por defecto simulados (no envían nada). */
+  messenger?: Messenger;
+  /** Asistente con IA; sin motor responde solo el modo básico. */
+  assistant?: AssistantConfig;
+  /** Permitir webhooks a http y a redes privadas: solo desarrollo y pruebas. */
+  webhooksAllowPrivate?: boolean;
   logger?: FastifyServerOptions['logger'];
 }
 
@@ -44,7 +81,7 @@ export async function buildApp(deps: AppDeps) {
   await app.register(helmet);
   await app.register(cors, { origin: deps.corsOrigin ? deps.corsOrigin.split(',').map((s) => s.trim()) : false });
   await app.register(rateLimit, { global: false });
-  await app.register(authPlugin, { secret: deps.jwtSecret, expiresIn: deps.jwtExpiresIn ?? '12h', db });
+  await app.register(authPlugin, { secret: deps.jwtSecret, expiresIn: deps.jwtExpiresIn ?? '12h', db, keyAuth: createKeyAuth(db, clock) });
 
   app.setErrorHandler((err, req, reply) => {
     if (err instanceof AppError) {
@@ -66,28 +103,79 @@ export async function buildApp(deps: AppDeps) {
   });
 
   const loans = createLoanService(db, clock);
+  const billing = createBillingService(db, clock, deps.billing ?? { appUrl: 'http://localhost:3000', prices: DEFAULT_PLAN_PRICES_COP });
+  const notifier = createNotifier(
+    db,
+    clock,
+    deps.messenger ?? createMessenger({ simulated: true, defaultCountry: '57' }),
+    deps.billing?.appUrl ?? 'http://localhost:3000'
+  );
+  const insights = createInsights(db, clock);
+  const decisions = createDecisions(db, clock, notifier);
+  const appUrl = deps.billing?.appUrl ?? 'http://localhost:3000';
+  const allowPrivate = deps.webhooksAllowPrivate ?? false;
+  const sender = createWebhookSender(db, clock, allowPrivate);
+  const lockers = createLockers(db, clock, sender);
+  const privacy = createPrivacy(db, clock);
+  const allowSignup = deps.allowSignup ?? true;
   const throttle = new LoginThrottle(deps.loginMaxAttempts ?? 5, 5 * 60_000, clock);
   const dynamicCodes = deps.requireDynamicCode === false ? null : new DynamicCodes(clock);
   const webauthn: WebAuthnConfig = deps.webauthn ?? { rpID: 'localhost', rpName: 'Kustodia', origins: ['http://localhost:3000'] };
 
   await app.register(
     async (v1) => {
+      auditHook(v1, { db, clock });
       v1.get('/health', async () => {
         await db.pool.query('SELECT 1');
         return { status: 'ok' };
       });
-      await v1.register(authRoutes, { db, bcryptRounds, allowSignup: deps.allowSignup ?? true, throttle, dynamicCodes });
+      await v1.register(authRoutes, { db, bcryptRounds, allowSignup, billing, clock, throttle, dynamicCodes });
+      await v1.register(billingRoutes, { db, billing, clock, allowSignup });
       await v1.register(passkeyRoutes, { db, webauthn, clock });
       await v1.register(organizationRoutes, { db, bcryptRounds });
       await v1.register(assetRoutes, { db, clock });
+      await v1.register(importRoutes, { db, clock });
+      await v1.register(siteRoutes, { db, clock });
       await v1.register(borrowerRoutes, { db });
       await v1.register(loanRoutes, { db, loans, clock });
+      await v1.register(requestRoutes, { db, clock, decisions });
+      await v1.register(portalRoutes, { db, clock, messenger: notifier.messenger, appUrl, decisions, privacy });
+      await v1.register(brandingRoutes, { db });
+      await v1.register(privacyRoutes, { db, clock, privacy });
+      await v1.register(kioskRoutes, { db, clock, loans, lockers, appUrl });
+      await v1.register(locationRoutes, { db, clock, notifier });
+      await v1.register(lockerRoutes, { db, lockers, allowPrivate });
       await v1.register(reservationRoutes, { db, clock });
+      await v1.register(notificationRoutes, { db, notifier });
       await v1.register(dashboardRoutes, { db, clock });
+      v1.get('/openapi.json', async () => openapi(deps.billing?.appUrl ?? 'http://localhost:3000'));
+      await v1.register(apiKeyRoutes, { db, clock });
+      await v1.register(webhookRoutes, { db, clock, sender, allowPrivate });
+      await v1.register(offlineRoutes, { db, clock });
+      await v1.register(reportRoutes, { db, clock });
+      await v1.register(insightRoutes, { db, insights });
+      await v1.register(assistantRoutes, { db, clock, insights, assistant: deps.assistant ?? { engine: null, dailyLimit: 100 } });
+      await v1.register(auditRoutes, { db });
       await v1.register(platformRoutes, { db, throttle, dynamicCodes });
     },
     { prefix: '/api/v1' }
   );
+
+  app.decorate(
+    'jobs',
+    createJobs(
+      db,
+      [
+        { name: 'vencimiento de planes', run: () => expirePlans(db.pool, clock.now()) },
+        { name: 'avisos', run: () => notifier.run() },
+        { name: 'webhooks', run: () => sender.run() },
+        { name: 'firmas y fotos antiguas', run: () => privacy.purgeImages() },
+        { name: 'posiciones antiguas', run: () => purgePositions(db.pool, clock.now()) },
+      ],
+      app.log
+    )
+  );
+  app.addHook('onClose', async () => app.jobs.stop());
 
   return app;
 }

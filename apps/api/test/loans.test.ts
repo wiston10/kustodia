@@ -111,6 +111,31 @@ describe('préstamo y devolución', () => {
     await t.call('POST', '/loans/return', token, { assetCode: asset.code });
   });
 
+  it('guarda la firma, los daños con fotos y el historial de mantenimiento', async () => {
+    const cat = (await t.call('POST', '/categories', token, { name: 'Cámaras', requiresSignature: true, defaultLoanHours: 24 })).body;
+    // Cambiar un dato no apaga los demás
+    expect((await t.call('PATCH', `/categories/${cat.id}`, token, { defaultLoanHours: 48 })).body).toMatchObject({ requiresSignature: true, defaultLoanHours: 48 });
+    const asset = (await t.call('POST', '/assets', token, { name: 'Sony A7', categoryId: cat.id })).body;
+    const out = { assetCode: asset.code, borrowerCode: '1001' };
+    expect((await t.call('POST', '/loans/checkout', token, out)).body.message).toContain('firma');
+    const signature = 'data:image/png;base64,iVBORw0KGgo=';
+    expect((await t.call('POST', '/loans/checkout', token, { ...out, signature: 'data:text/html;base64,AAAA' })).status).toBe(400);
+    const loan = (await t.call('POST', '/loans/checkout', token, { ...out, signature })).body;
+    expect(loan).toMatchObject({ hasSignature: true });
+    expect(loan.signatureOut).toBeUndefined();
+
+    const back = await t.call('POST', '/loans/return', token, { assetCode: asset.code, damages: ['golpes', 'incompleto'], notes: 'Sin tapa', photos: [PHOTO] });
+    expect(back.body).toMatchObject({ sentToMaintenance: true, loan: { conditionIn: 'danado', damages: ['golpes', 'incompleto'] } });
+    expect((await t.call('GET', `/loans/${loan.id}`, token)).body).toMatchObject({ signatureOut: signature, photosIn: [PHOTO] });
+
+    const m = (await t.call('GET', `/assets/${asset.id}/maintenance`, token)).body;
+    expect(m.items[0]).toMatchObject({ loanId: loan.id, photos: [PHOTO], reason: 'Devuelto dañado: Golpes o rayones, Falta una pieza o accesorio. Sin tapa' });
+    await t.call('POST', `/maintenance/${m.items[0].id}/close`, token, { resolution: 'Cambio de tapa', cost: 80000, provider: 'Taller Foto' });
+    await t.call('POST', `/assets/${asset.id}/maintenance`, token, { reason: 'Limpieza de sensor', kind: 'preventivo' });
+    const after = (await t.call('GET', `/assets/${asset.id}/maintenance`, token)).body;
+    expect(after).toMatchObject({ totalCost: 80000, items: [{ kind: 'preventivo' }, { provider: 'Taller Foto', cost: 80000 }] });
+  });
+
   it('dos escaneos simultáneos del mismo activo: solo uno gana', async () => {
     const asset = await newAsset('Concurrente');
     const results = await Promise.all(
@@ -194,6 +219,15 @@ describe('reservas', () => {
     expect(mine.status).toBe(201);
     const active = (await t.call('GET', `/reservations?assetId=${asset.id}`, token)).body.items;
     expect(active).toHaveLength(0);
+
+    // El calendario muestra la reserva cumplida y el préstamo, y respeta el rango
+    const range = (from: Date, to: Date) => `/calendar?from=${from.toISOString()}&to=${to.toISOString()}&assetId=${asset.id}`;
+    const cal = (await t.call('GET', range(new Date(start.getTime() - 3_600_000), end), token)).body;
+    expect(cal.reservations).toEqual([expect.objectContaining({ status: 'cumplida', assetCode: asset.code, borrowerCode: '1001' })]);
+    expect(cal.loans.map((l: any) => l.borrowerCode)).toContain('1001');
+    const later = (await t.call('GET', range(new Date(end.getTime() + 3_600_000), new Date(end.getTime() + 7_200_000)), token)).body;
+    expect(later).toEqual({ reservations: [], loans: [] });
+    expect((await t.call('GET', range(start, new Date(start.getTime() + 90 * 86_400_000)), token)).status).toBe(400);
   });
 });
 
@@ -225,5 +259,25 @@ describe('plan e inventario', () => {
     });
     expect(r.body).toEqual({ created: 2, updated: 1 });
     expect((await t.call('GET', '/borrowers/by-code/1001', token)).body.fullName).toBe('Ana María');
+  });
+});
+
+describe('copia para trabajar sin internet', () => {
+  it('trae lo mínimo, sin datos de contacto, y solo para quien opera', async () => {
+    const t = await setupTestApp();
+    try {
+      const { token } = await registerOrg(t, 'Offline', 'empresa');
+      await t.call('POST', '/assets', token, { name: 'Taladro', code: 'T1', value: 999888 });
+      await t.call('POST', '/borrowers', token, { code: '7', fullName: 'Ana', email: 'ana@x.co', phone: '3001112233' });
+      await t.call('POST', '/loans/checkout', token, { assetCode: 'T1', borrowerCode: '7' });
+      const s = await t.call('GET', '/offline/snapshot', token);
+      expect(s.body.assets).toEqual([{ code: 'T1', name: 'Taladro', status: 'prestado', categoryId: null, holder: 'Ana' }]);
+      expect(s.body.borrowers).toEqual([{ code: '7', cardCode: null, fullName: 'Ana', blocked: false }]);
+      expect(JSON.stringify(s.body)).not.toMatch(/ana@x|3001112233|999888/);
+      const other = await registerOrg(t, 'Ajena', 'empresa');
+      expect((await t.call('GET', '/offline/snapshot', other.token)).body.assets).toEqual([]);
+    } finally {
+      await t.teardown();
+    }
   });
 });

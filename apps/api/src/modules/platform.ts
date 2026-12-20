@@ -18,6 +18,13 @@ const orgPatch = z
     plan: z.enum(['gratis', 'basico', 'pro', 'empresarial']),
     assetLimit: z.number().int().min(0).max(1_000_000),
     isActive: z.boolean(),
+    /** Dominio propio; '' lo quita. Antes hay que apuntarlo a este servidor con su certificado. */
+    customDomain: z
+      .string()
+      .trim()
+      .toLowerCase()
+      .max(200)
+      .regex(/^$|^(?!-)[a-z0-9-]+(\.[a-z0-9-]+)+$/, 'Escribe solo el dominio, por ejemplo prestamos.miempresa.com.'),
   })
   .partial();
 
@@ -70,11 +77,20 @@ export async function platformRoutes(app: FastifyInstance, opts: { db: Db; throt
   app.patch<{ Params: { id: string } }>('/platform/organizations/:id', { preHandler: app.requirePlatform() }, async (req) => {
     const id = z.string().uuid().parse(req.params.id);
     const body = orgPatch.parse(req.body);
+    if (body.customDomain && (await db.pool.query('SELECT 1 FROM organizations WHERE custom_domain = $1 AND id <> $2', [body.customDomain, id])).rowCount) {
+      throw new AppError('CONFLICT', 'Ese dominio ya lo usa otra organización.');
+    }
     const { rows } = await db.pool.query(
       `UPDATE organizations SET
-         plan = COALESCE($2, plan), asset_limit = COALESCE($3, asset_limit), is_active = COALESCE($4, is_active)
+         plan = COALESCE($2, plan),
+         -- Un plan puesto a mano no vence; si la organización tiene suscripción, la próxima renovación lo actualiza.
+         plan_until = CASE WHEN $2::text IS NULL THEN plan_until END,
+         billing_status = CASE WHEN $2::text IS NULL THEN billing_status ELSE 'ninguna' END,
+         billing_provider = CASE WHEN $2::text IS NULL THEN billing_provider END,
+         asset_limit = COALESCE($3, asset_limit), is_active = COALESCE($4, is_active),
+         custom_domain = CASE WHEN $5::text IS NULL THEN custom_domain ELSE NULLIF($5, '') END
        WHERE id = $1 RETURNING *, 0 AS users, 0 AS assets, 0 AS open_loans, NULL AS owner_email`,
-      [id, body.plan ?? null, body.assetLimit ?? null, body.isActive ?? null]
+      [id, body.plan ?? null, body.assetLimit ?? null, body.isActive ?? null, body.customDomain ?? null]
     );
     if (!rows[0]) throw new AppError('NOT_FOUND', 'Organización no encontrada.');
     return toPlatformOrg(rows[0]);
@@ -94,6 +110,9 @@ function toPlatformOrg(r: Record<string, any>) {
     users: r.users,
     assets: r.assets,
     openLoans: r.open_loans,
+    billingStatus: r.billing_status,
+    planUntil: r.plan_until ? new Date(r.plan_until).toISOString() : null,
     ownerEmail: r.owner_email,
+    customDomain: r.custom_domain,
   };
 }

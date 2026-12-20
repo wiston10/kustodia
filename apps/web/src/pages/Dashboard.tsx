@@ -10,7 +10,7 @@ export function DashboardPage({ go }: { go: (r: Route) => void }) {
   if (error) return <Alert>{error}</Alert>;
   if (!data) return <p className="text-slate-500">Cargando…</p>;
   const s = data.stats;
-  const inUse = s.assets.disponible + s.assets.prestado + s.assets.mantenimiento;
+  const inUse = s.assets.disponible + s.assets.prestado + s.assets.mantenimiento + s.assets.traslado;
   const tiles = [
     { label: 'Disponibles', value: s.assets.disponible, icon: Boxes, color: 'text-emerald-700' },
     { label: 'Prestados', value: s.assets.prestado, icon: Clock, color: 'text-sky-700' },
@@ -35,6 +35,11 @@ export function DashboardPage({ go }: { go: (r: Route) => void }) {
           <span className="font-medium">Activos del plan</span>
           <span className="text-slate-500">
             {inUse} de {s.assetLimit}
+            {inUse >= s.assetLimit * 0.9 && (
+              <button className="ml-2 font-semibold text-brand-700 underline" onClick={() => go({ page: 'ajustes' })}>
+                Ampliar plan
+              </button>
+            )}
           </span>
         </div>
         <div className="mt-2 h-2 rounded-full bg-slate-100">

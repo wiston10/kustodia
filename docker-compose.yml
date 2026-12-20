@@ -36,7 +36,38 @@ services:
       API_JWT_EXPIRES_IN: ${API_JWT_EXPIRES_IN:-12h}
       API_CORS_ORIGIN: ${API_CORS_ORIGIN:-}
       ALLOW_SIGNUP: ${ALLOW_SIGNUP:-true}
-    networks: [kustodia_internal]
+      DYNAMIC_CODE: ${DYNAMIC_CODE:-true}
+      WEBAUTHN_RP_ID: ${WEBAUTHN_RP_ID:-localhost}
+      WEBAUTHN_ORIGIN: ${WEBAUTHN_ORIGIN:-http://localhost:3000}
+      # Cobro en línea (ver .env.example)
+      APP_URL: ${APP_URL:-http://localhost:3000}
+      PLAN_PRICES_COP: ${PLAN_PRICES_COP:-}
+      BILLING_SIMULATED: ${BILLING_SIMULATED:-false}
+      STRIPE_SECRET_KEY: ${STRIPE_SECRET_KEY:-}
+      STRIPE_WEBHOOK_SECRET: ${STRIPE_WEBHOOK_SECRET:-}
+      WOMPI_PUBLIC_KEY: ${WOMPI_PUBLIC_KEY:-}
+      WOMPI_INTEGRITY_SECRET: ${WOMPI_INTEGRITY_SECRET:-}
+      WOMPI_EVENTS_SECRET: ${WOMPI_EVENTS_SECRET:-}
+      WEBHOOKS_ALLOW_PRIVATE: ${WEBHOOKS_ALLOW_PRIVATE:-false}
+      # Avisos (ver .env.example)
+      NOTIFY_MODE: ${NOTIFY_MODE:-simulado}
+      ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
+      ASSISTANT_MODEL: ${ASSISTANT_MODEL:-claude-opus-5-5}
+      ASSISTANT_DAILY_LIMIT: ${ASSISTANT_DAILY_LIMIT:-100}
+      SMTP_HOST: ${SMTP_HOST:-}
+      SMTP_PORT: ${SMTP_PORT:-587}
+      SMTP_USER: ${SMTP_USER:-}
+      SMTP_PASS: ${SMTP_PASS:-}
+      SMTP_FROM: ${SMTP_FROM:-}
+      WHATSAPP_TOKEN: ${WHATSAPP_TOKEN:-}
+      WHATSAPP_PHONE_ID: ${WHATSAPP_PHONE_ID:-}
+      WHATSAPP_API_VERSION: ${WHATSAPP_API_VERSION:-v26.0}
+      WHATSAPP_LANGUAGE: ${WHATSAPP_LANGUAGE:-es}
+      WHATSAPP_TEMPLATE_DUE: ${WHATSAPP_TEMPLATE_DUE:-kustodia_por_vencer}
+      WHATSAPP_TEMPLATE_OVERDUE: ${WHATSAPP_TEMPLATE_OVERDUE:-kustodia_vencido}
+      WHATSAPP_DEFAULT_COUNTRY: ${WHATSAPP_DEFAULT_COUNTRY:-57}
+    # salida: la API necesita internet para hablar con las pasarelas, el correo y WhatsApp
+    networks: [kustodia_internal, salida]
 
   web:
     build:
@@ -59,6 +90,7 @@ volumes:
 networks:
   kustodia_internal:
     internal: true
+  salida:
   public:
     name: public
     external: true

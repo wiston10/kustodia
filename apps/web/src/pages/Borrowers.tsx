@@ -1,9 +1,13 @@
 import { useState } from 'react';
-import { ArrowLeft, Lock, Plus, Printer, Upload } from 'lucide-react';
+import { ArrowLeft, IdCard, Lock, Plus, Printer, Upload } from 'lucide-react';
 import { borrowerQrText, SECTOR_TEMPLATES, type Borrower, type Loan, type Organization, type Sanction } from '@kustodia/shared';
 import type { Route } from '../App';
 import { api, qs } from '../lib/api';
 import { fmtDate } from '../lib/format';
+import { ImportPanel } from './Import';
+import { BorrowerRisk } from './Insights';
+import { PortalAccess } from './SelfService';
+import { CardReader } from './PersonFromCard';
 import { Alert, Button, Card, Empty, Field, inputCls, PageHeader, QrImage, useLoad } from '../ui';
 
 type Can = { manage: boolean; operate: boolean };
@@ -13,26 +17,12 @@ export function BorrowersPage({ id, go, can, org }: { id?: string; go: (r: Route
   return id ? <BorrowerDetail id={id} go={go} can={can} /> : <BorrowerList go={go} can={can} label={t.borrowerLabel} groupLabel={t.groupLabel} />;
 }
 
-/** CSV simple: código;nombre;grupo;correo;teléfono (con , o ; y encabezado opcional). */
-export function parseBorrowersCsv(text: string) {
-  const rows = text.split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
-  const sep = rows[0]?.includes(';') ? ';' : ',';
-  const out = rows
-    .map((r) => r.split(sep).map((c) => c.trim().replace(/^"|"$/g, '')))
-    .filter((c) => c[0] && c[1] && !/^c[oó]digo$/i.test(c[0]));
-  return out.map(([code, fullName, groupName, email, phone]) => ({
-    code,
-    fullName,
-    ...(groupName ? { groupName } : {}),
-    ...(email ? { email } : {}),
-    ...(phone ? { phone } : {}),
-  }));
-}
-
 function BorrowerList({ go, can, label, groupLabel }: { go: (r: Route) => void; can: Can; label: string; groupLabel: string }) {
   const [search, setSearch] = useState('');
   const [blocked, setBlocked] = useState(false);
   const [creating, setCreating] = useState(false);
+  const [reading, setReading] = useState(false);
+  const [importing, setImporting] = useState(false);
   const [msg, setMsg] = useState<{ kind: 'ok' | 'error'; text: string } | null>(null);
   const list = useLoad(() => api<{ items: Borrower[]; total: number }>(`/borrowers${qs({ search, blocked: blocked ? 'true' : '', pageSize: 200 })}`), [search, blocked]);
   const [f, setF] = useState({ code: '', fullName: '', groupName: '', email: '', phone: '' });
@@ -49,21 +39,6 @@ function BorrowerList({ go, can, label, groupLabel }: { go: (r: Route) => void; 
     }
   }
 
-  async function importCsv(e: React.ChangeEvent<HTMLInputElement>) {
-    const file = e.target.files?.[0];
-    e.target.value = '';
-    if (!file) return;
-    const borrowers = parseBorrowersCsv(await file.text());
-    if (!borrowers.length) return setMsg({ kind: 'error', text: 'El archivo no tiene filas válidas (código;nombre;grupo;correo;teléfono).' });
-    try {
-      const r = await api<{ created: number; updated: number }>('/borrowers/import', { body: { borrowers } });
-      setMsg({ kind: 'ok', text: `Importados: ${r.created} nuevos y ${r.updated} actualizados.` });
-      list.reload();
-    } catch (err) {
-      setMsg({ kind: 'error', text: (err as Error).message });
-    }
-  }
-
   return (
     <>
       <PageHeader
@@ -71,10 +46,14 @@ function BorrowerList({ go, can, label, groupLabel }: { go: (r: Route) => void; 
         actions={
           <>
             {can.manage && (
-              <label className="inline-flex cursor-pointer items-center gap-2 rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm font-semibold hover:bg-slate-50">
-                <Upload size={16} /> Importar CSV
-                <input type="file" accept=".csv,text/csv,text/plain" className="hidden" onChange={importCsv} />
-              </label>
+              <Button variant="secondary" onClick={() => setImporting(!importing)}>
+                <Upload size={16} /> Importar
+              </Button>
+            )}
+            {can.operate && (
+              <Button variant="secondary" onClick={() => setReading(!reading)}>
+                <IdCard size={16} /> Leer carnet
+              </Button>
             )}
             {can.operate && (
               <Button onClick={() => setCreating(!creating)}>
@@ -85,6 +64,8 @@ function BorrowerList({ go, can, label, groupLabel }: { go: (r: Route) => void; 
         }
       />
       {msg && <div className="mb-3"><Alert kind={msg.kind}>{msg.text}</Alert></div>}
+      {reading && <div className="mb-4"><CardReader groupLabel={groupLabel} onPerson={(p) => p.id && go({ page: 'personas', id: p.id })} onClose={() => setReading(false)} /></div>}
+      {importing && <ImportPanel kind="personas" onClose={() => setImporting(false)} onDone={list.reload} />}
       {creating && (
         <Card className="mb-4">
           <form onSubmit={create} className="grid gap-3 md:grid-cols-3">
@@ -147,9 +128,9 @@ function BorrowerList({ go, can, label, groupLabel }: { go: (r: Route) => void; 
 function BorrowerDetail({ id, go, can }: { id: string; go: (r: Route) => void; can: Can }) {
   const d = useLoad(() => api<{ borrower: Borrower; loans: Loan[]; sanctions: Sanction[] }>(`/borrowers/${id}`), [id]);
   const [msg, setMsg] = useState<string | null>(null);
-  async function act(path: string, body?: unknown) {
+  async function act(path: string, body?: unknown, method = 'POST') {
     try {
-      await api(path, { method: 'POST', body: body ?? {} });
+      await api(path, { method, body: body ?? {} });
       d.reload();
     } catch (e) {
       setMsg((e as Error).message);
@@ -183,6 +164,16 @@ function BorrowerDetail({ id, go, can }: { id: string; go: (r: Route) => void; c
           <div className="text-slate-600">
             {b.email ?? 'Sin correo'} · {b.phone ?? 'Sin teléfono'}
           </div>
+          {b.cardCode && (
+            <div className="text-slate-600">
+              Carnet {b.cardCode}{' '}
+              {can.operate && (
+                <button className="no-print font-medium text-brand-700 underline" onClick={() => confirm('¿Quitar este carnet? La persona seguirá registrada.') && act(`/borrowers/${b.id}`, { cardCode: null }, 'PATCH')}>
+                  Quitar
+                </button>
+              )}
+            </div>
+          )}
           {can.manage && (
             <div className="no-print flex flex-wrap gap-2">
               <Button variant="secondary" onClick={() => { const days = Number(prompt('¿Cuántos días de bloqueo?', '7')); const reason = days && prompt('Motivo'); if (days && reason) act('/sanctions', { borrowerId: b.id, kind: 'bloqueo', reason, days }); }}>
@@ -193,6 +184,8 @@ function BorrowerDetail({ id, go, can }: { id: string; go: (r: Route) => void; c
               </Button>
             </div>
           )}
+          {can.operate && <BorrowerRisk id={b.id} />}
+          {can.operate && b.isActive && <PortalAccess borrowerId={b.id} />}
           {msg && <Alert>{msg}</Alert>}
           <div>
             <h3 className="mb-1 font-semibold">Sanciones</h3>

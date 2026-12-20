@@ -1,6 +1,6 @@
 import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
-import { normalizeCode, suggestAssetCode } from '@kustodia/shared';
+import { normalizeCode, RETIRE_LABEL, suggestAssetCode } from '@kustodia/shared';
 import type { Db } from '../db/db';
 import type { Clock } from '../lib/clock';
 import { isUniqueViolation } from '../db/db';
@@ -8,10 +8,13 @@ import { AppError } from '../lib/errors';
 import { ROLES } from '../plugins/auth';
 import { ctxOf, idParam, optText, paging } from './context';
 import { addEvent } from './events';
+import { PHOTO } from './loans';
+import { resolveSite } from './sites';
+import { assertAssetCapacity } from './planService';
 import { LOAN_SELECT, toAsset, toLoan, toMaintenance, toReservation } from './mappers';
 
 const CONDITION = z.enum(['bueno', 'regular', 'danado']);
-const STATUS = z.enum(['disponible', 'prestado', 'mantenimiento', 'baja']);
+const STATUS = z.enum(['disponible', 'prestado', 'mantenimiento', 'traslado', 'baja']);
 
 const assetBody = z.object({
   code: z.string().trim().max(64).optional(),
@@ -21,6 +24,7 @@ const assetBody = z.object({
   model: optText(80),
   serial: optText(80),
   location: optText(120),
+  siteId: z.string().uuid().nullish(),
   condition: CONDITION.default('bueno'),
   value: z.number().nonnegative().max(1e12).nullish(),
   notes: optText(1000),
@@ -30,9 +34,11 @@ const listQuery = paging.extend({
   search: z.string().trim().max(100).optional(),
   status: STATUS.optional(),
   categoryId: z.string().uuid().optional(),
+  siteId: z.string().uuid().optional(),
 });
 
-const ASSET_SELECT = `SELECT a.*, c.name AS category_name FROM assets a LEFT JOIN asset_categories c ON c.id = a.category_id`;
+const ASSET_SELECT = `SELECT a.*, c.name AS category_name, s.name AS site_name FROM assets a
+  LEFT JOIN asset_categories c ON c.id = a.category_id LEFT JOIN sites s ON s.id = a.site_id`;
 
 export async function assetRoutes(app: FastifyInstance, { db, clock }: { db: Db; clock: Clock }) {
   app.get('/assets', { preHandler: app.requireAuth(ROLES.read) }, async (req) => {
@@ -53,6 +59,10 @@ export async function assetRoutes(app: FastifyInstance, { db, clock }: { db: Db;
       params.push(q.categoryId);
       where.push(`a.category_id = $${params.length}`);
     }
+    if (q.siteId) {
+      params.push(q.siteId);
+      where.push(`a.site_id = $${params.length}`);
+    }
     const w = where.join(' AND ');
     const total = (await db.pool.query(`SELECT count(*)::int n FROM assets a WHERE ${w}`, params)).rows[0].n;
     params.push(q.pageSize, (q.page - 1) * q.pageSize);
@@ -67,15 +77,8 @@ export async function assetRoutes(app: FastifyInstance, { db, clock }: { db: Db;
     const body = assetBody.parse(req.body);
     const ctx = ctxOf(req);
     const asset = await db.tx(async (c) => {
-      // Bloquea la fila de la organización para contar activos sin carreras contra el límite del plan.
-      const org = (await c.query('SELECT asset_limit, plan FROM organizations WHERE id = $1 FOR UPDATE', [ctx.orgId])).rows[0];
-      const count = (await c.query(`SELECT count(*)::int n FROM assets WHERE org_id = $1 AND status <> 'baja'`, [ctx.orgId]))
-        .rows[0].n;
-      if (count >= org.asset_limit) {
-        throw new AppError('PLAN_LIMIT', `Tu plan (${org.plan}) permite ${org.asset_limit} activos. Mejora el plan para agregar más.`, {
-          assetLimit: org.asset_limit,
-        });
-      }
+      await assertAssetCapacity(c, ctx.orgId, 1, clock.now());
+      const siteId = await resolveSite(c, ctx, body.siteId);
       let categoryName = 'Activo';
       if (body.categoryId) {
         const cat = (await c.query('SELECT name FROM asset_categories WHERE id = $1 AND org_id = $2', [body.categoryId, ctx.orgId])).rows[0];
@@ -95,9 +98,9 @@ export async function assetRoutes(app: FastifyInstance, { db, clock }: { db: Db;
       try {
         row = (
           await c.query(
-            `INSERT INTO assets (org_id, category_id, code, name, brand, model, serial, location, condition, value, notes)
-             VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11) RETURNING *`,
-            [ctx.orgId, body.categoryId ?? null, code, body.name, body.brand, body.model, body.serial, body.location, body.condition, body.value ?? null, body.notes]
+            `INSERT INTO assets (org_id, category_id, code, name, brand, model, serial, location, condition, value, notes, site_id)
+             VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12) RETURNING *`,
+            [ctx.orgId, body.categoryId ?? null, code, body.name, body.brand, body.model, body.serial, body.location, body.condition, body.value ?? null, body.notes, siteId]
           )
         ).rows[0];
       } catch (e) {
@@ -143,7 +146,7 @@ export async function assetRoutes(app: FastifyInstance, { db, clock }: { db: Db;
 
   app.patch('/assets/:id', { preHandler: app.requireAuth(ROLES.manage) }, async (req) => {
     const { id } = idParam.parse(req.params);
-    const body = assetBody.omit({ code: true }).partial().parse(req.body);
+    const body = assetBody.omit({ code: true, siteId: true }).partial().parse(req.body);
     const ctx = ctxOf(req);
     const fields: Record<string, unknown> = {
       name: body.name,
@@ -177,14 +180,20 @@ export async function assetRoutes(app: FastifyInstance, { db, clock }: { db: Db;
 
   app.post('/assets/:id/retire', { preHandler: app.requireAuth(ROLES.manage) }, async (req) => {
     const { id } = idParam.parse(req.params);
-    const { reason } = z.object({ reason: z.string().trim().min(3).max(500) }).parse(req.body);
+    const { reason, kind } = z
+      .object({ reason: z.string().trim().min(3).max(500), kind: z.enum(['perdida', 'robo', 'dano', 'obsoleto', 'otro']).default('otro') })
+      .parse(req.body);
     const ctx = ctxOf(req);
     const row = await db.tx(async (c) => {
       const a = (await c.query('SELECT * FROM assets WHERE id = $1 AND org_id = $2 FOR UPDATE', [id, ctx.orgId])).rows[0];
       if (!a) throw new AppError('NOT_FOUND', 'Activo no encontrado.');
       if (a.status === 'prestado') throw new AppError('NOT_AVAILABLE', 'No se puede dar de baja un activo prestado.');
-      const r = (await c.query(`UPDATE assets SET status = 'baja', updated_at = now() WHERE id = $1 RETURNING *`, [id])).rows[0];
-      await addEvent(c, { orgId: ctx.orgId, assetId: id, type: 'DADO_DE_BAJA', actorId: ctx.userId, at: clock.now(), data: { motivo: reason } });
+      if (a.status === 'traslado') throw new AppError('NOT_AVAILABLE', 'El activo está en un traslado: recíbelo o cancélalo primero.');
+      if (a.status === 'baja') throw new AppError('CONFLICT', 'El activo ya está de baja.');
+      const r = (
+        await c.query(`UPDATE assets SET status = 'baja', retire_kind = $2, retired_at = $3, updated_at = now() WHERE id = $1 RETURNING *`, [id, kind, clock.now()])
+      ).rows[0];
+      await addEvent(c, { orgId: ctx.orgId, assetId: id, type: 'DADO_DE_BAJA', actorId: ctx.userId, at: clock.now(), data: { motivo: `${RETIRE_LABEL[kind]}: ${reason}` } });
       return r;
     });
     return toAsset(row);
@@ -215,21 +224,29 @@ export async function assetRoutes(app: FastifyInstance, { db, clock }: { db: Db;
   });
 
   // --- Mantenimiento
-  app.post('/assets/:id/maintenance', { preHandler: app.requireAuth(ROLES.operate) }, async (req, reply) => {
+  app.post('/assets/:id/maintenance', { preHandler: app.requireAuth(ROLES.operate), bodyLimit: 3 * 1024 * 1024 }, async (req, reply) => {
     const { id } = idParam.parse(req.params);
-    const { reason } = z.object({ reason: z.string().trim().min(3).max(500) }).parse(req.body);
+    const body = z
+      .object({
+        reason: z.string().trim().min(3).max(500),
+        kind: z.enum(['correctivo', 'preventivo']).default('correctivo'),
+        provider: optText(150),
+        photos: z.array(PHOTO).max(4).default([]),
+      })
+      .parse(req.body);
     const ctx = ctxOf(req);
     const rec = await db.tx(async (c) => {
       const a = (await c.query('SELECT * FROM assets WHERE id = $1 AND org_id = $2 FOR UPDATE', [id, ctx.orgId])).rows[0];
       if (!a) throw new AppError('NOT_FOUND', 'Activo no encontrado.');
       if (a.status !== 'disponible') throw new AppError('NOT_AVAILABLE', `El activo está ${a.status}; debe estar disponible.`);
       const m = (
-        await c.query('INSERT INTO maintenance (org_id, asset_id, reason, opened_by) VALUES ($1,$2,$3,$4) RETURNING *', [
-          ctx.orgId, id, reason, ctx.userId,
-        ])
+        await c.query(
+          'INSERT INTO maintenance (org_id, asset_id, reason, opened_by, kind, provider, photos) VALUES ($1,$2,$3,$4,$5,$6,$7) RETURNING *',
+          [ctx.orgId, id, body.reason, ctx.userId, body.kind, body.provider, body.photos]
+        )
       ).rows[0];
       await c.query(`UPDATE assets SET status = 'mantenimiento', updated_at = now() WHERE id = $1`, [id]);
-      await addEvent(c, { orgId: ctx.orgId, assetId: id, type: 'MANTENIMIENTO_INICIO', actorId: ctx.userId, at: clock.now(), data: { motivo: reason } });
+      await addEvent(c, { orgId: ctx.orgId, assetId: id, type: 'MANTENIMIENTO_INICIO', actorId: ctx.userId, at: clock.now(), data: { motivo: body.reason, tipo: body.kind } });
       return m;
     });
     reply.code(201);
@@ -239,7 +256,7 @@ export async function assetRoutes(app: FastifyInstance, { db, clock }: { db: Db;
   app.post('/maintenance/:id/close', { preHandler: app.requireAuth(ROLES.operate) }, async (req) => {
     const { id } = idParam.parse(req.params);
     const body = z
-      .object({ resolution: z.string().trim().min(3).max(1000), cost: z.number().nonnegative().max(1e12).nullish(), condition: CONDITION.default('bueno') })
+      .object({ resolution: z.string().trim().min(3).max(1000), cost: z.number().nonnegative().max(1e12).nullish(), condition: CONDITION.default('bueno'), provider: optText(150) })
       .parse(req.body);
     const ctx = ctxOf(req);
     const rec = await db.tx(async (c) => {
@@ -248,11 +265,15 @@ export async function assetRoutes(app: FastifyInstance, { db, clock }: { db: Db;
       if (m.closed_at) throw new AppError('CONFLICT', 'El mantenimiento ya está cerrado.');
       const r = (
         await c.query(
-          'UPDATE maintenance SET closed_at = now(), closed_by = $2, resolution = $3, cost = $4 WHERE id = $1 RETURNING *',
-          [id, ctx.userId, body.resolution, body.cost ?? null]
+          'UPDATE maintenance SET closed_at = now(), closed_by = $2, resolution = $3, cost = $4, provider = coalesce($5, provider) WHERE id = $1 RETURNING *',
+          [id, ctx.userId, body.resolution, body.cost ?? null, body.provider]
         )
       ).rows[0];
-      await c.query(`UPDATE assets SET status = 'disponible', condition = $2, updated_at = now() WHERE id = $1`, [m.asset_id, body.condition]);
+      // Si lo dieron de baja durante el arreglo, sigue de baja.
+      await c.query(
+        `UPDATE assets SET status = CASE WHEN status = 'mantenimiento' THEN 'disponible' ELSE status END, condition = $2, updated_at = now() WHERE id = $1`,
+        [m.asset_id, body.condition]
+      );
       await addEvent(c, {
         orgId: ctx.orgId,
         assetId: m.asset_id,
@@ -266,10 +287,19 @@ export async function assetRoutes(app: FastifyInstance, { db, clock }: { db: Db;
     return toMaintenance(rec);
   });
 
+  app.get('/assets/:id/maintenance', { preHandler: app.requireAuth(ROLES.read) }, async (req) => {
+    const { id } = idParam.parse(req.params);
+    const { rows } = await db.pool.query(
+      'SELECT * FROM maintenance WHERE asset_id = $1 AND org_id = $2 ORDER BY opened_at DESC LIMIT 200',
+      [id, req.user.orgId]
+    );
+    return { items: rows.map(toMaintenance), totalCost: rows.reduce((sum, r) => sum + Number(r.cost ?? 0), 0) };
+  });
+
   app.get('/maintenance', { preHandler: app.requireAuth(ROLES.read) }, async (req) => {
     const { open } = z.object({ open: z.enum(['true', 'false']).default('true') }).parse(req.query);
     const { rows } = await db.pool.query(
-      `SELECT m.*, a.code AS asset_code, a.name AS asset_name FROM maintenance m JOIN assets a ON a.id = m.asset_id
+      `SELECT m.id, m.asset_id, m.kind, m.provider, m.loan_id, m.reason, m.resolution, m.cost, m.opened_at, m.closed_at, a.code AS asset_code, a.name AS asset_name FROM maintenance m JOIN assets a ON a.id = m.asset_id
         WHERE m.org_id = $1 ${open === 'true' ? 'AND m.closed_at IS NULL' : ''} ORDER BY m.opened_at DESC LIMIT 500`,
       [req.user.orgId]
     );

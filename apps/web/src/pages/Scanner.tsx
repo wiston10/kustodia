@@ -1,10 +1,12 @@
 import { useEffect, useRef, useState } from 'react';
-import jsQR from 'jsqr';
+import { loadReader, videoReader } from '../lib/barcodes';
 
-/** Lector de QR con la cámara trasera. Llama onCode una vez por lectura (con pausa anti-repetición). */
-export function QrScanner({ onCode, active = true }: { onCode: (text: string) => void; active?: boolean }) {
+const PAUSE_MS = 120; // entre lecturas, para no calentar el celular
+const REPEAT_MS = 2500;
+
+/** Lector de QR y códigos de barras con la cámara trasera. Llama onCode una vez por lectura. */
+export function CodeScanner({ onCode, active = true }: { onCode: (text: string, bytes: Uint8Array) => void; active?: boolean }) {
   const video = useRef<HTMLVideoElement>(null);
-  const canvas = useRef<HTMLCanvasElement>(null);
   const last = useRef({ text: '', at: 0 });
   const cb = useRef(onCode);
   cb.current = onCode;
@@ -13,47 +15,47 @@ export function QrScanner({ onCode, active = true }: { onCode: (text: string) =>
   useEffect(() => {
     if (!active) return;
     let stream: MediaStream | null = null;
-    let raf = 0;
+    let timer = 0;
     let stopped = false;
+    let unsure = '';
+    const read = videoReader();
 
-    const tick = () => {
-      if (stopped) return;
+    const tick = async () => {
       const v = video.current;
-      const c = canvas.current;
-      if (v && c && v.readyState === v.HAVE_ENOUGH_DATA) {
-        const w = 480;
-        const h = Math.round((v.videoHeight / v.videoWidth) * w) || 360;
-        c.width = w;
-        c.height = h;
-        const ctx = c.getContext('2d', { willReadFrequently: true })!;
-        ctx.drawImage(v, 0, 0, w, h);
-        const found = jsQR(ctx.getImageData(0, 0, w, h).data, w, h, { inversionAttempts: 'dontInvert' });
+      if (v && v.videoWidth && v.readyState === v.HAVE_ENOUGH_DATA) {
+        const found = await read(v).catch(() => null);
+        if (stopped) return;
         const now = Date.now();
-        if (found?.data && (found.data !== last.current.text || now - last.current.at > 2500)) {
-          last.current = { text: found.data, at: now };
+        const sure = found && (!found.weak || found.text === unsure);
+        unsure = found?.text ?? '';
+        if (found && sure && (found.text !== last.current.text || now - last.current.at > REPEAT_MS)) {
+          last.current = { text: found.text, at: now };
           navigator.vibrate?.(60);
-          cb.current(found.data);
+          cb.current(found.text, found.bytes);
         }
       }
-      raf = requestAnimationFrame(tick);
+      if (!stopped) timer = window.setTimeout(tick, PAUSE_MS);
     };
 
-    navigator.mediaDevices
-      ?.getUserMedia({ video: { facingMode: 'environment' }, audio: false })
-      .then((s) => {
-        if (stopped) return s.getTracks().forEach((t) => t.stop());
-        stream = s;
-        if (video.current) {
-          video.current.srcObject = s;
-          video.current.play().catch(() => {});
-        }
-        raf = requestAnimationFrame(tick);
-      })
-      .catch(() => setError('No se pudo abrir la cámara. Revisa el permiso o escribe el código a mano.'));
+    const noCamera = () => setError('No se pudo abrir la cámara. Revisa el permiso, usa un lector USB o escribe el código a mano.');
+    if (!navigator.mediaDevices) noCamera();
+    else
+      navigator.mediaDevices
+        .getUserMedia({ video: { facingMode: 'environment', width: { ideal: 1280 }, height: { ideal: 960 } }, audio: false })
+        .then(async (s) => {
+          if (stopped) return s.getTracks().forEach((t) => t.stop());
+          stream = s;
+          if (video.current) {
+            video.current.srcObject = s;
+            video.current.play().catch(() => {});
+          }
+          await loadReader().then(tick, () => setError('No se pudo cargar el lector de códigos. Revisa la conexión y vuelve a abrir esta pantalla.'));
+        })
+        .catch(noCamera);
 
     return () => {
       stopped = true;
-      cancelAnimationFrame(raf);
+      clearTimeout(timer);
       stream?.getTracks().forEach((t) => t.stop());
     };
   }, [active]);
@@ -62,8 +64,7 @@ export function QrScanner({ onCode, active = true }: { onCode: (text: string) =>
   return (
     <div className="relative overflow-hidden rounded-xl bg-black">
       <video ref={video} playsInline muted className="aspect-[4/3] w-full object-cover" />
-      <div className="pointer-events-none absolute inset-8 rounded-xl border-2 border-white/70" />
-      <canvas ref={canvas} className="hidden" />
+      <div className="pointer-events-none absolute inset-6 rounded-xl border-2 border-white/70" />
     </div>
   );
 }
