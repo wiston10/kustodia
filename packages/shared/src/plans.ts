@@ -27,6 +27,8 @@ export interface PublicPlans {
   trialDays: number;
   signupOpen: boolean;
   providers: BillingProvider[];
+  /** Enlaces a las tiendas; null mientras la app no esté publicada. */
+  apps?: { ios: string | null; android: string | null };
 }
 
 /** "basico:59000,pro:180000" → precios por plan; lo que falte queda con el valor por defecto. */

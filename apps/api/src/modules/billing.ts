@@ -26,6 +26,8 @@ export interface BillingConfig {
   stripe?: StripeConfig;
   wompi?: WompiConfig;
   fetch?: Fetch;
+  /** Enlaces de la app en App Store y Google Play, para la página principal. */
+  storeLinks?: { ios?: string; android?: string };
 }
 
 const DAY_MS = 86_400_000;
@@ -146,6 +148,7 @@ export function createBillingService(db: Db, clock: Clock, cfg: BillingConfig) {
   return {
     providers,
     offers: () => planOffers(cfg.prices),
+    storeLinks: { ios: cfg.storeLinks?.ios ?? null, android: cfg.storeLinks?.android ?? null },
     startTrial,
 
     async checkout(orgId: string, userId: string, input: { plan: PaidPlan; months: number; provider: BillingProvider }): Promise<{ url: string }> {
@@ -286,6 +289,7 @@ export async function billingRoutes(
     trialDays: TRIAL_DAYS,
     signupOpen: allowSignup,
     providers: billing.providers,
+    apps: billing.storeLinks,
   }));
 
   const summary = async (orgId: string) => {

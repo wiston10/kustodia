@@ -1,0 +1,21 @@
+{
+  "name": "kustodia-mobile",
+  "private": true,
+  "description": "App nativa de Kustodia para iOS y Android: la misma web dentro de Capacitor.",
+  "type": "module",
+  "engines": { "node": ">=22" },
+  "scripts": {
+    "web": "node build-web.mjs",
+    "sync": "npm run web && cap sync",
+    "ios": "npm run sync && cap open ios",
+    "android": "npm run sync && cap open android"
+  },
+  "dependencies": {
+    "@capacitor/android": "8.7.1",
+    "@capacitor/core": "8.7.1",
+    "@capacitor/ios": "8.7.1"
+  },
+  "devDependencies": {
+    "@capacitor/cli": "8.7.1"
+  }
+}

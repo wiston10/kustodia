@@ -1,7 +1,9 @@
 import { useEffect, useState } from 'react';
 import { Fingerprint } from 'lucide-react';
-import { SECTOR_TEMPLATES, type PublicPlans, type Sector } from '@kustodia/shared';
+import { SECTOR_TEMPLATES, type Branding, type PublicPlans, type Sector } from '@kustodia/shared';
 import { api, session, type SessionInfo } from '../lib/api';
+import { useBranding } from '../lib/branding';
+import { BrandMark } from './Branding';
 import { biometricError, DynamicCodeField, startAuthentication, useBiometricsAvailable, useDynamicCode } from '../lib/security';
 import { fmtCop } from '../lib/format';
 import { Alert, Button, Card, Field, inputCls } from '../ui';
@@ -14,6 +16,10 @@ export function AuthPage({ onLogin }: { onLogin: (s: SessionInfo) => void }) {
   const [offer, setOffer] = useState<PublicPlans | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  // Con dominio propio la entrada sale con la marca de la organización y sin registro
+  const [brand, setBrand] = useState<(Branding & { orgName: string | null }) | null>(null);
+  useBranding(brand);
+  const own = Boolean(brand?.orgName);
   const dynamic = useDynamicCode();
   const biometrics = useBiometricsAvailable();
   const set = (k: keyof typeof form) => (e: React.ChangeEvent<HTMLInputElement | HTMLSelectElement>) =>
@@ -21,11 +27,12 @@ export function AuthPage({ onLogin }: { onLogin: (s: SessionInfo) => void }) {
 
   useEffect(() => {
     api<PublicPlans>('/public/plans').then(setOffer).catch(() => {});
+    api<Branding & { orgName: string | null }>('/branding').then(setBrand).catch(() => {});
   }, []);
   const switchMode = (m: 'login' | 'registro') => {
     setMode(m);
     setError(null);
-    history.replaceState(null, '', m === 'registro' ? '/registro' : '/');
+    history.replaceState(null, '', m === 'registro' ? '/registro' : '/entrar');
   };
   const template = SECTOR_TEMPLATES[form.sector].categories.map((c) => c.name);
   const signupOpen = offer?.signupOpen ?? true;
@@ -72,18 +79,18 @@ export function AuthPage({ onLogin }: { onLogin: (s: SessionInfo) => void }) {
     <div className="flex min-h-screen items-center justify-center bg-gradient-to-br from-brand-50 to-slate-100 p-4">
       <div className="w-full max-w-md">
         <div className="mb-6 text-center">
-          <img src="/icon.svg" alt="" className="mx-auto mb-3 h-14 w-14" />
-          <h1 className="text-3xl font-extrabold text-brand-800">Kustodia</h1>
+          {!brand?.logo && !own && <img src="/icon.svg" alt="" className="mx-auto mb-3 h-14 w-14" />}
+          <h1 className="text-3xl font-extrabold text-brand-800"><BrandMark branding={brand} fallback={brand?.orgName ?? 'Kustodia'} className="mx-auto" /></h1>
           <p className="text-sm text-slate-600">Préstamo y custodia de activos con QR</p>
         </div>
         <Card>
-          <div className="mb-4 grid grid-cols-2 gap-1 rounded-lg bg-slate-100 p-1 text-sm font-semibold">
+          {!own && <div className="mb-4 grid grid-cols-2 gap-1 rounded-lg bg-slate-100 p-1 text-sm font-semibold">
             {(['login', 'registro'] as const).map((m) => (
               <button key={m} type="button" onClick={() => switchMode(m)} className={`rounded-md py-1.5 ${mode === m ? 'bg-white shadow' : 'text-slate-500'}`}>
                 {m === 'login' ? 'Ingresar' : 'Crear organización'}
               </button>
             ))}
-          </div>
+          </div>}
           <form onSubmit={submit} className="space-y-3">
             {mode === 'registro' && (
               <>
@@ -159,7 +166,7 @@ export function AuthPage({ onLogin }: { onLogin: (s: SessionInfo) => void }) {
               {busy ? 'Un momento…' : mode === 'login' ? 'Ingresar' : 'Crear organización'}
             </Button>
           </form>
-          {mode === 'login' && biometrics && (
+          {mode === 'login' && biometrics && !own && (
             <>
               <div className="my-4 flex items-center gap-3 text-[11px] font-semibold uppercase tracking-wider text-slate-400">
                 <span className="h-px flex-1 bg-slate-200" /> o con tu llave biométrica <span className="h-px flex-1 bg-slate-200" />

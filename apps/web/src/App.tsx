@@ -1,9 +1,12 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { BarChart3, Boxes, Building2, LayoutDashboard, CalendarDays, Inbox, LogOut, MapPin, Menu, ScanLine, Settings, Users, ArrowLeftRight, Sparkles, WifiOff } from 'lucide-react';
-import { api, session, setUnauthorizedHandler, type SessionInfo } from './lib/api';
+import { API_BASE, api, session, setUnauthorizedHandler, type SessionInfo } from './lib/api';
 import { cachedSession, refreshSnapshot } from './lib/offlineData';
 import { createQueue, idbStore, migrateLegacy } from './lib/offlineQueue';
+import { useBranding } from './lib/branding';
+import { BrandMark } from './pages/Branding';
 import { AuthPage } from './pages/Auth';
+import { Landing } from './pages/Landing';
 import { DashboardPage } from './pages/Dashboard';
 import { ScanPage, type ScanPreset } from './pages/Scan';
 import { CalendarPage } from './pages/Calendar';
@@ -68,6 +71,7 @@ export function App() {
   const [more, setMore] = useState(false);
   const [pending, setPending] = useState(0);
   const userId = info?.user.id;
+  useBranding(info?.org.branding);
 
   const logout = useCallback(() => {
     session.clear();
@@ -151,7 +155,7 @@ export function App() {
   }, [info]);
 
   if (checking) return <div className="p-8 text-center text-slate-500">Cargando…</div>;
-  if (!info) return <AuthPage onLogin={login} />;
+  if (!info) return <SignedOut onLogin={login} />;
 
   const leave = () => {
     if (pending && !confirm(`Hay ${pending} operación(es) sin enviar. Se guardan en este equipo y se envían cuando alguien de ${info.org.name} vuelva a entrar aquí. ¿Salir?`)) return;
@@ -165,9 +169,9 @@ export function App() {
 
   return (
     <div className="min-h-screen pb-20 md:pb-0 md:pl-56">
-      <aside className="no-print fixed bottom-0 left-0 right-0 z-20 border-t border-slate-200 bg-white md:top-0 md:right-auto md:w-56 md:border-r md:border-t-0">
+      <aside className="no-print safe-bottom fixed bottom-0 left-0 right-0 z-20 border-t border-slate-200 bg-white md:top-0 md:right-auto md:w-56 md:border-r md:border-t-0">
         <div className="hidden px-5 py-5 md:block">
-          <div className="text-lg font-extrabold text-brand-700">Kustodia</div>
+          <BrandMark branding={info.org.branding} className="text-lg font-extrabold text-brand-700" />
           <div className="truncate text-xs text-slate-500">{info.org.name}</div>
         </div>
         <nav className="flex justify-around md:block md:space-y-1 md:px-3">
@@ -239,3 +243,14 @@ export function App() {
 }
 
 const Count = ({ n }: { n: number }) => (n ? <span className="rounded-full bg-rose-600 px-1.5 text-[10px] font-bold text-white md:ml-auto" aria-label={`${n} por responder`}>{n}</span> : null);
+
+/** Sin sesión: la página principal en la raíz del sitio de Kustodia; la entrada directa en un dominio propio o en la app nativa. */
+function SignedOut({ onLogin }: { onLogin: Parameters<typeof AuthPage>[0]['onLogin'] }) {
+  const home = window.location.pathname === '/' && !API_BASE;
+  const [own, setOwn] = useState<boolean | null>(home ? null : true);
+  useEffect(() => {
+    if (home) api<{ orgName: string | null }>('/branding').then((b) => setOwn(Boolean(b.orgName)), () => setOwn(false));
+  }, [home]);
+  if (own === null) return null;
+  return own || !home ? <AuthPage onLogin={onLogin} /> : <Landing />;
+}

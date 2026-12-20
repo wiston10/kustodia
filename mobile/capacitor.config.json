@@ -1,0 +1,7 @@
+{
+  "appId": "co.kustodia.app",
+  "appName": "Kustodia",
+  "webDir": "../apps/web/dist",
+  "server": { "androidScheme": "https" },
+  "ios": { "contentInset": "never" }
+}

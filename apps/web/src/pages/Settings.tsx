@@ -5,6 +5,8 @@ import { api, type SessionInfo } from '../lib/api';
 import { biometricError, deviceName, startRegistration, useBiometricsAvailable } from '../lib/security';
 import { BillingCard } from './Billing';
 import { ApiKeysCard, WebhooksCard } from './Integrations';
+import { BrandingCard } from './Branding';
+import { PrivacyCard } from './Privacy';
 import { AssistantCard } from './Assistant';
 import { KiosksCard, PortalCard } from './SelfService';
 import { NotificationsCard } from './Notifications';
@@ -36,6 +38,8 @@ export function SettingsPage({ info, onChange, onLogout }: { info: SessionInfo; 
         {canManage && <AssistantCard />}
         {canManage && <PortalCard />}
         {canManage && <KiosksCard />}
+        {canManage && <BrandingCard info={info} onChange={onChange} />}
+        {canManage && <PrivacyCard />}
         {canManage && <ApiKeysCard />}
         {canManage && <WebhooksCard />}
       </div>

@@ -1,3 +1,4 @@
+import { API_BASE } from './api';
 import { useCallback, useEffect, useState } from 'react';
 import { ShieldCheck } from 'lucide-react';
 import { browserSupportsWebAuthn, platformAuthenticatorIsAvailable, startAuthentication, startRegistration } from '@simplewebauthn/browser';
@@ -22,7 +23,7 @@ export function useDynamicCode() {
   const refresh = useCallback(async () => {
     setValue('');
     try {
-      const res = await fetch('/api/v1/auth/dynamic-code', { method: 'POST' });
+      const res = await fetch(`${API_BASE}/api/v1/auth/dynamic-code`, { method: 'POST' });
       const c: Challenge = await res.json();
       setChallenge(c);
       setLeft(c.expiresInSeconds ?? 0);

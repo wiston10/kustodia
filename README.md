@@ -26,9 +26,10 @@ Kustodia resuelve lo mismo en todos: **entregar, recibir y rendir cuentas en dos
 7. [Despliegue en AWS](#despliegue-en-aws)
 8. [Cobro en línea](#cobro-en-línea)
 9. [Avisos](#avisos)
-10. [API pública y webhooks](#api-pública-y-webhooks)
-11. [Referencia de la API](#referencia-de-la-api)
-12. [Seguridad](#seguridad)
+10. [Funciones avanzadas](#funciones-avanzadas)
+11. [API pública y webhooks](#api-pública-y-webhooks)
+12. [Referencia de la API](#referencia-de-la-api)
+13. [Seguridad](#seguridad)
 
 ## Qué hace
 
@@ -217,7 +218,8 @@ npm run build       # Compila la API y la web
 Los tests de la API crean y borran su propia base de datos. Necesitan `TEST_DATABASE_URL` en el `.env`, con un
 usuario que pueda crear bases, por ejemplo `postgres://kustodia:CLAVE@localhost:5433/postgres`.
 
-La CI de GitHub (`.github/workflows/ci.yml`) levanta Postgres y ejecuta tipos, tests, build y gitleaks en cada push.
+La CI de GitHub (`.github/workflows/ci.yml`) corre en cada push y en cada pull request: levanta Postgres, instala, revisa
+tipos, ejecuta las pruebas, compila la API y la web, busca claves filtradas con gitleaks y construye las imágenes Docker.
 
 ## Solución de problemas
 
@@ -359,6 +361,71 @@ registrados pero no sale ningún mensaje; con `NOTIFY_MODE=real` se envían.
   | `kustodia_vencido` | Hola, {{1}}. La devolución de {{2}} venció el {{3}}. Devuélvelo cuanto antes a {{4}}. |
 
 Las personas deben haber aceptado recibir mensajes: pide esa autorización al registrarlas.
+
+## Funciones avanzadas
+
+Todo lo que depende de hardware o de servicios de otros tiene un **modo simulado** para probar sin comprar nada.
+
+### Control
+
+- **Aprobaciones:** en las categorías que lo exigen, el préstamo necesita una solicitud aprobada por quien tenga permiso.
+- **Foto de quien recoge:** se puede exigir por categoría; se guarda con el préstamo.
+
+### Autoservicio
+
+- **Portal del prestatario** (`/portal/<organización>`): cada persona entra con un enlace mágico, ve lo que tiene, pide
+  activos, reporta daños y maneja sus datos personales.
+- **Kiosco** (`/kiosco`): una tablet en el mostrador donde la persona se identifica con su carnet y presta o devuelve sola.
+  Se activa en **Sedes**.
+
+### Inteligencia
+
+- **Predicción de retrasos y pérdidas** y **sugerencia de compras**, calculadas con el historial, sin IA externa.
+- **Asistente:** responde preguntas como "¿quién tiene el portátil 23?". Sin `ANTHROPIC_API_KEY` funciona en modo básico,
+  sin enviar datos a nadie. Con la clave, cada organización decide en **Ajustes** si lo enciende, y hay un tope diario.
+
+### Ubicación
+
+En **Ubicación** se dibujan zonas (un punto y un radio) y se avisa por correo cuando un activo sale de ellas.
+
+- Al prestar y devolver se puede guardar dónde estaba el teléfono, si la organización lo activa.
+- **Rastreadores GPS o Bluetooth:** cada uno recibe un token `trk_…` (se muestra una sola vez) y envía posiciones a
+  `POST /api/v1/trackers/ingest` con `Authorization: Bearer trk_…`. Los AirTag no sirven: Apple no deja leer su posición.
+- Las posiciones se borran solas después de los días que elija la organización.
+
+### Lockers inteligentes
+
+En **Sedes** se registra cada locker y qué activo va en cada puerta. Con el driver `http`, Kustodia envía a la
+dirección del locker un POST firmado igual que los webhooks (evento `locker.abrir`); con `simulado` solo lo registra. El
+kiosco abre la puerta al prestar o devolver y deja reintentar si falla.
+
+### Marca blanca
+
+En **Ajustes → Tu marca**: nombre, logo (PNG, JPG o WebP) y color. El color debe tener buen contraste sobre blanco. Se ve
+en la app, el portal y el kiosco.
+
+**Dominio propio:** el super admin lo asigna en la consola de la plataforma. Antes hay que apuntar el dominio al servidor
+de la web y ponerle certificado (en Amplify, **Dominios personalizados**). Con dominio propio la pantalla de entrada sale con
+la marca de la organización.
+
+### Datos personales (Habeas Data)
+
+Herramientas para cumplir la Ley 1581 de 2012 en **Ajustes → Datos personales**. **No es un sello oficial ni reemplaza a un
+abogado.**
+
+- Política de tratamiento con un borrador en español; se publica en `/privacidad/<organización>` con su versión.
+- Autorización de cada persona, en el portal o registrada por el personal, con representante legal para menores. Se
+  puede exigir antes de prestar. Al publicar una versión que cambia los fines se puede pedir de nuevo.
+- Solicitudes de consulta (10 días hábiles), corrección, supresión y revocación (15 días hábiles), con su fecha límite.
+  Las fechas solo saltan fines de semana: si hay festivos, el plazo real es un poco más largo.
+- Copia de los datos de una persona en JSON y **anonimización**, que borra nombre, documento, contacto, fotos, firmas y
+  notas también del registro de auditoría.
+- Borrado automático de firmas y fotos de personas pasado el tiempo que se elija.
+- Si los activos de la organización superan 100.000 UVT, también hay que registrar las bases de datos ante la SIC.
+
+### App para iPhone y Android
+
+La carpeta `mobile/` empaqueta la web con Capacitor. Ver [mobile/README.md](mobile/README.md).
 
 ## API pública y webhooks
 

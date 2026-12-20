@@ -5,6 +5,7 @@ import type { Route } from '../App';
 import { api, qs } from '../lib/api';
 import { fmtDate } from '../lib/format';
 import { ImportPanel } from './Import';
+import { PersonPrivacy } from './Privacy';
 import { BorrowerRisk } from './Insights';
 import { PortalAccess } from './SelfService';
 import { CardReader } from './PersonFromCard';
@@ -186,6 +187,7 @@ function BorrowerDetail({ id, go, can }: { id: string; go: (r: Route) => void; c
           )}
           {can.operate && <BorrowerRisk id={b.id} />}
           {can.operate && b.isActive && <PortalAccess borrowerId={b.id} />}
+          {can.operate && b.code.startsWith('ANON-') === false && <PersonPrivacy id={b.id} name={b.fullName} manage={can.manage} onChange={d.reload} />}
           {msg && <Alert>{msg}</Alert>}
           <div>
             <h3 className="mb-1 font-semibold">Sanciones</h3>

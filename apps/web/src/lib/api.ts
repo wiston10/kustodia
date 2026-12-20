@@ -1,5 +1,7 @@
 import type { Organization, User } from '@kustodia/shared';
 
+/** Vacío en la web, que comparte dominio con la API. La app nativa se compila con la dirección del servidor. */
+export const API_BASE: string = (import.meta.env.VITE_API_URL ?? '').replace(/\/$/, '');
 
 export class ApiError extends Error {
   constructor(
@@ -45,7 +47,7 @@ interface Options {
 async function request(path: string, opts: Options = {}, session: TokenStore = teamSession): Promise<Response> {
   let res: Response;
   try {
-    res = await fetch(`/api/v1${path}`, {
+    res = await fetch(`${API_BASE}/api/v1${path}`, {
       method: opts.method ?? (opts.body !== undefined ? 'POST' : 'GET'),
       headers: {
         ...(opts.body !== undefined ? { 'content-type': 'application/json' } : {}),

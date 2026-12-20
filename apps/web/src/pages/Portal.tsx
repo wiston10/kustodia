@@ -1,9 +1,12 @@
 import { useEffect, useState } from 'react';
 import { LogOut, PackageSearch, RefreshCw, Search, TriangleAlert } from 'lucide-react';
-import { REQUEST_KIND, REQUEST_STATUS, type PortalAsset, type PortalHome } from '@kustodia/shared';
+import { REQUEST_KIND, REQUEST_STATUS, type Branding, type PortalAsset, type PortalHome } from '@kustodia/shared';
 import { PhotoInput } from '../capture';
 import { ApiError, portalApi, portalSession, qs } from '../lib/api';
 import { fmtDate, relative } from '../lib/format';
+import { useBranding } from '../lib/branding';
+import { BrandMark } from './Branding';
+import { PortalPrivacy } from './Privacy';
 import { Alert, Button, Card, Empty, Field, inputCls, useLoad } from '../ui';
 
 type Home = PortalHome & { orgName: string };
@@ -11,6 +14,8 @@ type LoanRow = Home['loans'][number];
 
 /** Portal del prestatario: /portal/<organización>. Se entra con un enlace personal o con documento y código. */
 export function PortalApp({ slug }: { slug: string }) {
+  const brand = useLoad(() => portalApi<Branding>(`/branding${qs({ slug })}`), [slug]).data;
+  useBranding(brand);
   const [signedIn, setSignedIn] = useState(false);
   const [checking, setChecking] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -41,8 +46,9 @@ export function PortalApp({ slug }: { slug: string }) {
   if (checking) return <p className="p-8 text-center text-slate-500">Cargando…</p>;
   return (
     <main className="mx-auto min-h-screen max-w-2xl p-4">
+      {brand?.logo && <div className="mb-4 text-center"><BrandMark branding={brand} className="mx-auto" /></div>}
       {error && !signedIn && <div className="mb-3"><Alert>{error}</Alert></div>}
-      {signedIn ? <PortalHomePage onLeave={leave} /> : <PortalLogin slug={slug} onLogin={(t) => (portalSession.set(t), setError(null), setSignedIn(true))} />}
+      {signedIn ? <PortalHomePage slug={slug} onLeave={leave} /> : <PortalLogin slug={slug} onLogin={(t) => (portalSession.set(t), setError(null), setSignedIn(true))} />}
     </main>
   );
 }
@@ -100,7 +106,7 @@ function PortalLogin({ slug, onLogin }: { slug: string; onLogin: (token: string)
   );
 }
 
-function PortalHomePage({ onLeave }: { onLeave: () => void }) {
+function PortalHomePage({ slug, onLeave }: { slug: string; onLeave: () => void }) {
   const home = useLoad(() =>
     portalApi<Home>('/portal/me').catch((e) => {
       if (e instanceof ApiError && e.status === 401) onLeave();
@@ -117,6 +123,7 @@ function PortalHomePage({ onLeave }: { onLeave: () => void }) {
   const h = home.data;
   if (home.error && !h) return <Alert>{home.error}</Alert>;
   if (!h) return <p className="p-8 text-center text-slate-500">Cargando…</p>;
+  const needsConsent = h.privacy.version > 0 && !h.privacy.consented;
   return (
     <div className="space-y-4 pb-8">
       <header className="flex items-center justify-between gap-2">
@@ -130,6 +137,7 @@ function PortalHomePage({ onLeave }: { onLeave: () => void }) {
         <Alert kind="warn">No puedes recibir préstamos {h.person.blockedUntil.startsWith('9999') ? 'por ahora. Habla con el personal.' : `hasta el ${fmtDate(h.person.blockedUntil)}.`}</Alert>
       )}
       {msg && <Alert kind={msg.kind}>{msg.text}</Alert>}
+      {needsConsent && <PortalPrivacy slug={slug} privacy={h.privacy} onDone={done} />}
 
       <section>
         <h2 className="mb-2 font-semibold">Lo que tienes</h2>
@@ -186,6 +194,8 @@ function PortalHomePage({ onLeave }: { onLeave: () => void }) {
           </Card>
         </section>
       )}
+
+      {!needsConsent && <PortalPrivacy slug={slug} privacy={h.privacy} onDone={done} />}
     </div>
   );
 }

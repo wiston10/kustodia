@@ -12,3 +12,14 @@
   .no-print { display: none !important; }
   body { background: white; }
 }
+
+/* iPhone con muesca: en la app nativa y en la PWA instalada la página llega hasta los bordes */
+body {
+  padding-top: env(safe-area-inset-top);
+  padding-left: env(safe-area-inset-left);
+  padding-right: env(safe-area-inset-right);
+}
+.safe-bottom { padding-bottom: env(safe-area-inset-bottom); }
+@media (min-width: 768px) {
+  .safe-bottom { padding-top: env(safe-area-inset-top); }
+}

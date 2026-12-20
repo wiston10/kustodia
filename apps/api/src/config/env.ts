@@ -36,6 +36,9 @@ const schema = z.object({
   /** URL pública de la web: regreso de los pagos y enlaces de los avisos. */
   APP_URL: z.string().url().default('http://localhost:3000').transform((u) => u.replace(/\/$/, '')),
   PLAN_PRICES_COP: optional,
+  /** Enlaces de la app publicada, para los botones de descarga de la página principal. */
+  APP_STORE_URL: z.string().url().startsWith('https://').optional(),
+  PLAY_STORE_URL: z.string().url().startsWith('https://').optional(),
   BILLING_SIMULATED: flag('false'),
   STRIPE_SECRET_KEY: optional,
   STRIPE_WEBHOOK_SECRET: optional,
@@ -87,6 +90,7 @@ export function billingConfig(c: AppConfig): BillingConfig {
     appUrl: c.APP_URL,
     prices: parsePlanPrices(c.PLAN_PRICES_COP),
     simulated: c.BILLING_SIMULATED,
+    storeLinks: { ios: c.APP_STORE_URL, android: c.PLAY_STORE_URL },
     ...(c.STRIPE_SECRET_KEY ? { stripe: { secretKey: c.STRIPE_SECRET_KEY, webhookSecret: c.STRIPE_WEBHOOK_SECRET } } : {}),
     ...(c.WOMPI_PUBLIC_KEY && c.WOMPI_INTEGRITY_SECRET
       ? { wompi: { publicKey: c.WOMPI_PUBLIC_KEY, integritySecret: c.WOMPI_INTEGRITY_SECRET, eventsSecret: c.WOMPI_EVENTS_SECRET } }

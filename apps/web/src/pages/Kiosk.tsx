@@ -1,11 +1,13 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { ArrowLeft, CheckCircle2, PackageCheck, PackageOpen } from 'lucide-react';
-import { DAMAGE_LABEL, DAMAGE_TYPES, parseCard, parseScan, type DamageType, type DoorResult, type KioskAsset, type KioskPerson } from '@kustodia/shared';
+import { DAMAGE_LABEL, DAMAGE_TYPES, parseCard, parseScan, type Branding, type DamageType, type DoorResult, type KioskAsset, type KioskPerson } from '@kustodia/shared';
 import { PhotoInput, SignaturePad } from '../capture';
 import { ApiError, kioskApi, kioskSession } from '../lib/api';
 import { fmtDate } from '../lib/format';
 import { useKeyboardScanner } from '../lib/keyboardScanner';
 import { Alert, Button, Card, inputCls, useLoad } from '../ui';
+import { useBranding } from '../lib/branding';
+import { BrandMark } from './Branding';
 import { CodeScanner } from './Scanner';
 
 const IDLE_MS = 60_000;
@@ -37,11 +39,12 @@ type Step = 'inicio' | 'pedir' | 'devolver';
 
 function KioskHome({ onRevoked }: { onRevoked: () => void }) {
   const me = useLoad(() =>
-    kioskApi<{ name: string; orgName: string }>('/kiosk/me').catch((e) => {
+    kioskApi<{ name: string; orgName: string; branding: Branding }>('/kiosk/me').catch((e) => {
       if (e instanceof ApiError && e.status === 401) onRevoked();
       throw e;
     })
   );
+  useBranding(me.data?.branding);
   const [step, setStep] = useState<Step>('inicio');
   const home = useCallback(() => setStep('inicio'), []);
 
@@ -65,7 +68,7 @@ function KioskHome({ onRevoked }: { onRevoked: () => void }) {
   return (
     <main className="mx-auto flex min-h-screen max-w-4xl flex-col gap-6 p-6">
       <header className="flex items-center justify-between">
-        <h1 className="text-2xl font-bold">{me.data?.orgName}</h1>
+        <h1 className="text-2xl font-bold"><BrandMark branding={me.data?.branding} fallback={me.data?.orgName ?? ''} /></h1>
         {step !== 'inicio' && <Big variant="ghost" onClick={home}><ArrowLeft size={22} /> Inicio</Big>}
       </header>
       {step === 'inicio' && (

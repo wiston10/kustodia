@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import { LogOut } from 'lucide-react';
 import { Alert, Button, Card, Field, inputCls } from '../ui';
+import { API_BASE } from '../lib/api';
 import { DynamicCodeField, useDynamicCode } from '../lib/security';
 
 /** Consola del super admin en /plataforma. Usa su propia sesión, separada de la de las organizaciones. */
@@ -21,11 +22,12 @@ interface PlatformOrg {
   ownerEmail: string | null;
   billingStatus: 'ninguna' | 'prueba' | 'activa' | 'cancelada';
   planUntil: string | null;
+  customDomain: string | null;
 }
 
 async function call<T>(path: string, opts: { method?: string; body?: unknown } = {}): Promise<T> {
   const token = localStorage.getItem(TOKEN_KEY);
-  const res = await fetch(`/api/v1/platform${path}`, {
+  const res = await fetch(`${API_BASE}/api/v1/platform${path}`, {
     method: opts.method ?? (opts.body !== undefined ? 'POST' : 'GET'),
     headers: {
       ...(opts.body !== undefined ? { 'content-type': 'application/json' } : {}),
@@ -130,7 +132,7 @@ function Organizations({ onUnauthorized }: { onUnauthorized: () => void }) {
   }, [onUnauthorized]);
   useEffect(load, [load]);
 
-  async function update(id: string, patch: Partial<Pick<PlatformOrg, 'plan' | 'assetLimit' | 'isActive'>>) {
+  async function update(id: string, patch: Partial<Pick<PlatformOrg, 'plan' | 'assetLimit' | 'isActive'>> & { customDomain?: string }) {
     setError(null);
     try {
       await call(`/organizations/${id}`, { method: 'PATCH', body: patch });
@@ -168,6 +170,15 @@ function Organizations({ onUnauthorized }: { onUnauthorized: () => void }) {
                 <td className="p-3">
                   <div className="font-semibold">{o.name}</div>
                   <div className="text-xs text-slate-500">{o.ownerEmail ?? 'sin dueño'} · {new Date(o.createdAt).toLocaleDateString()}</div>
+                  <button
+                    className="text-xs text-brand-700 underline"
+                    onClick={() => {
+                      const d = prompt('Dominio propio. Antes apúntalo a este servidor con su certificado. Déjalo vacío para quitarlo.', o.customDomain ?? '');
+                      if (d !== null) update(o.id, { customDomain: d });
+                    }}
+                  >
+                    {o.customDomain ?? 'Dominio propio'}
+                  </button>
                 </td>
                 <td className="p-3 capitalize">{o.sector}</td>
                 <td className="p-3 text-xs">{o.users} usuarios · {o.assets} activos · {o.openLoans} préstamos abiertos</td>

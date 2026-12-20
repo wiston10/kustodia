@@ -1,19 +1,29 @@
 name: CI
 
+# Corre en cada push y en cada pull request. Si algo falla, no se despliega.
 on:
   push:
-    branches: [main]
   pull_request:
+  workflow_call: # el despliegue lo reutiliza antes de publicar
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
 
 jobs:
   calidad:
+    name: Tipos, pruebas y build
     runs-on: ubuntu-latest
+    timeout-minutes: 20
     services:
       postgres:
-        image: postgres:17-alpine
+        image: postgres:17-alpine # la misma versión de docker-compose.yml
         env:
           POSTGRES_USER: kustodia
-          POSTGRES_PASSWORD: kustodia_ci
+          POSTGRES_PASSWORD: kustodia_ci # base desechable del runner, no es un secreto
           POSTGRES_DB: postgres
         ports: ["5432:5432"]
         options: >-
@@ -23,19 +33,44 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          fetch-depth: 0
+          fetch-depth: 0 # gitleaks revisa toda la historia
       - uses: actions/setup-node@v4
         with:
           node-version: 22
           cache: npm
-      - run: npm ci
+      - name: Instalar
+        run: npm ci --no-audit --no-fund
       - name: Tipos
         run: npm run typecheck
-      - name: Tests (shared + API contra Postgres real)
-        run: npm run test
-      - name: Build
+      - name: Pruebas (shared, web y API contra Postgres)
+        run: npm test
+      - name: Build de API y web
         run: npm run build
       - name: Buscar secretos
         uses: gitleaks/gitleaks-action@v2
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+  imagenes:
+    name: Imágenes Docker
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: docker/setup-buildx-action@v3
+      - name: Imagen de la API
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: apps/api/Dockerfile
+          push: false
+          cache-from: type=gha,scope=api
+          cache-to: type=gha,mode=max,scope=api
+      - name: Imagen de la web
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: apps/web/Dockerfile
+          push: false
+          cache-from: type=gha,scope=web
+          cache-to: type=gha,mode=max,scope=web
