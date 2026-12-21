@@ -19,17 +19,15 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 20
     services:
-      postgres:
-        image: postgres:17-alpine # la misma versión de docker-compose.yml
+      mariadb:
+        image: mariadb:10.11 # la misma versión de docker-compose.yml y de Hostinger
         env:
-          POSTGRES_USER: kustodia
-          POSTGRES_PASSWORD: kustodia_ci # base desechable del runner, no es un secreto
-          POSTGRES_DB: postgres
-        ports: ["5432:5432"]
+          MARIADB_ROOT_PASSWORD: kustodia_ci # base desechable del runner, no es un secreto
+        ports: ["3306:3306"]
         options: >-
-          --health-cmd "pg_isready -U kustodia" --health-interval 5s --health-timeout 5s --health-retries 10
+          --health-cmd "healthcheck.sh --connect --innodb_initialized" --health-interval 5s --health-timeout 5s --health-retries 10
     env:
-      TEST_DATABASE_URL: postgres://kustodia:kustodia_ci@localhost:5432/postgres
+      TEST_DATABASE_URL: mysql://root:kustodia_ci@127.0.0.1:3306/mysql
     steps:
       - uses: actions/checkout@v4
         with:
@@ -42,7 +40,7 @@ jobs:
         run: npm ci --no-audit --no-fund
       - name: Tipos
         run: npm run typecheck
-      - name: Pruebas (shared, web y API contra Postgres)
+      - name: Pruebas (shared, web y API contra MariaDB)
         run: npm test
       - name: Build de API y web
         run: npm run build

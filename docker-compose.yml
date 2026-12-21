@@ -1,20 +1,24 @@
-# Kustodia - Postgres + API + Web (Nginx). Web publicada vía Traefik en KUSTODIA_DOMAIN.
+# Kustodia - MariaDB (MySQL) + API + Web (Nginx). Web publicada vía Traefik en KUSTODIA_DOMAIN.
 # Todos los valores sensibles vienen del .env (ver .env.example).
 services:
-  db:
-    image: postgres:17-alpine
-    container_name: kustodia_db
+  mysql:
+    # La misma familia de base que el hosting compartido de Hostinger (MariaDB 10.11)
+    image: mariadb:10.11
+    container_name: kustodia_mysql
     restart: unless-stopped
+    command: ["--character-set-server=utf8mb4", "--collation-server=utf8mb4_unicode_ci", "--default-time-zone=+00:00"]
     environment:
-      POSTGRES_DB: ${POSTGRES_DB:-kustodia}
-      POSTGRES_USER: ${POSTGRES_USER:-kustodia}
-      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Define POSTGRES_PASSWORD en .env}
+      # DB_* son los nombres nuevos; si tu .env aún tiene POSTGRES_*, se usan esos.
+      MARIADB_DATABASE: ${DB_NAME:-${POSTGRES_DB:-kustodia}}
+      MARIADB_USER: ${DB_USER:-${POSTGRES_USER:-kustodia}}
+      MARIADB_PASSWORD: ${DB_PASSWORD:-${POSTGRES_PASSWORD:?Define DB_PASSWORD en .env}}
+      MARIADB_RANDOM_ROOT_PASSWORD: "yes"
     ports:
-      - "127.0.0.1:5433:5432"
+      - "127.0.0.1:3307:3306"
     volumes:
-      - kustodia_data:/var/lib/postgresql/data
+      - kustodia_mysql:/var/lib/mysql
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB}"]
+      test: ["CMD", "healthcheck.sh", "--connect", "--innodb_initialized"]
       interval: 8s
       timeout: 5s
       retries: 10
@@ -27,11 +31,11 @@ services:
     container_name: kustodia_api
     restart: unless-stopped
     depends_on:
-      db:
+      mysql:
         condition: service_healthy
     environment:
       NODE_ENV: production
-      DATABASE_URL: postgres://${POSTGRES_USER:-kustodia}:${POSTGRES_PASSWORD}@db:5432/${POSTGRES_DB:-kustodia}
+      DATABASE_URL: mysql://${DB_USER:-${POSTGRES_USER:-kustodia}}:${DB_PASSWORD:-${POSTGRES_PASSWORD}}@mysql:3306/${DB_NAME:-${POSTGRES_DB:-kustodia}}
       API_JWT_SECRET: ${API_JWT_SECRET:?Define API_JWT_SECRET en .env (32+ caracteres)}
       API_JWT_EXPIRES_IN: ${API_JWT_EXPIRES_IN:-12h}
       API_CORS_ORIGIN: ${API_CORS_ORIGIN:-}
@@ -86,8 +90,9 @@ services:
       - "traefik.http.services.kustodia.loadbalancer.server.port=80"
 
 volumes:
-  kustodia_data:
-    name: kustodia_data
+  # El volumen viejo de Postgres (kustodia_data) no se toca: sirve para pasar los datos con scripts/postgres-a-mysql.mjs
+  kustodia_mysql:
+    name: kustodia_mysql
 
 networks:
   kustodia_internal:

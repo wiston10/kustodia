@@ -17,8 +17,8 @@ export function createJobs(db: Db, jobs: Job[], log: Pick<FastifyBaseLogger, 'er
   async function runOnce() {
     const client = await db.pool.connect();
     try {
-      const locked = (await client.query('SELECT GET_LOCK($1, 0) AS ok', [LOCK_NAME])).rows[0].ok;
-      if (String(locked) !== '1') return;
+      const locked = (await client.query("SELECT GET_LOCK(CONCAT(DATABASE(), ':', $1), 0) AS ok", [LOCK_NAME])).rows[0].ok;
+      if (!Number(locked)) return;
       try {
         for (const job of jobs) {
           try {
@@ -28,7 +28,7 @@ export function createJobs(db: Db, jobs: Job[], log: Pick<FastifyBaseLogger, 'er
           }
         }
       } finally {
-        await client.query('SELECT RELEASE_LOCK($1)', [LOCK_NAME]);
+        await client.query("SELECT RELEASE_LOCK(CONCAT(DATABASE(), ':', $1))", [LOCK_NAME]);
       }
     } finally {
       client.release();

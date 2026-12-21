@@ -108,7 +108,7 @@ export async function siteRoutes(app: FastifyInstance, { db, clock }: { db: Db; 
     const ctx = ctxOf(req);
     const codes = [...new Set(body.assetCodes.map(normalizeCode))];
     const transfer = await db.tx(async (c) => {
-      const to = (await c.query('SELECT * FROM sites WHERE id = $1 AND org_id = $2 AND is_active FOR SHARE', [body.toSiteId, ctx.orgId])).rows[0];
+      const to = (await c.query('SELECT * FROM sites WHERE id = $1 AND org_id = $2 AND is_active LOCK IN SHARE MODE', [body.toSiteId, ctx.orgId])).rows[0];
       if (!to) throw new AppError('NOT_FOUND', 'Sede de destino no encontrada.');
       const assets = (await c.query('SELECT * FROM assets WHERE org_id = $1 AND code = ANY($2) ORDER BY id FOR UPDATE', [ctx.orgId, codes])).rows;
       const missing = codes.filter((code) => !assets.some((a) => a.code === code));

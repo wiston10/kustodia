@@ -197,7 +197,7 @@ describe('Stripe', () => {
 });
 
 describe('configuración', () => {
-  const base = { DATABASE_URL: 'postgres://u:p@h/db', API_JWT_SECRET: 'x'.repeat(32) };
+  const base = { DATABASE_URL: 'mysql://u:p@h/db', API_JWT_SECRET: 'x'.repeat(32) };
   it('trata lo vacío como ausente y no deja simular pagos con claves reales', () => {
     const c = billingConfig(loadConfig({ ...base, STRIPE_SECRET_KEY: '', PLAN_PRICES_COP: 'pro:200000' }));
     expect(c.stripe).toBeUndefined();

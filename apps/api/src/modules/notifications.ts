@@ -56,7 +56,7 @@ export function createNotifier(db: Db, clock: Clock, messenger: Messenger, appUr
          JOIN assets a ON a.id = l.asset_id
          JOIN borrowers b ON b.id = l.borrower_id
         WHERE l.returned_at IS NULL AND l.due_at < $1
-          AND ((JSON_VALUE(o.notify, '$.email') = 'true') OR (JSON_VALUE(o.notify, '$.whatsapp') = 'true'))`,
+          AND ((JSON_VALUE(o.notify, '$.email') IN ('true', '1')) OR (JSON_VALUE(o.notify, '$.whatsapp') IN ('true', '1')))`,
       [new Date(now.getTime() + 7 * DAY_MS)]
     );
     for (const r of rows) {
@@ -122,7 +122,7 @@ export function createNotifier(db: Db, clock: Clock, messenger: Messenger, appUr
   async function flush(onlyId?: string) {
     // Si ya lo devolvieron antes de salir el aviso, no se envía.
     await db.pool.query(
-      `UPDATE notifications n SET status = 'cancelado' FROM loans l WHERE l.id = n.loan_id AND n.status = 'pendiente' AND l.returned_at IS NOT NULL`
+      `UPDATE notifications n JOIN loans l ON l.id = n.loan_id SET n.status = 'cancelado' WHERE n.status = 'pendiente' AND l.returned_at IS NOT NULL`
     );
     const { rows } = await db.pool.query(
       `SELECT n.*, o.name AS org_name FROM notifications n JOIN organizations o ON o.id = n.org_id
@@ -173,7 +173,7 @@ export function createNotifier(db: Db, clock: Clock, messenger: Messenger, appUr
     async zoneExit(assetId: string, at: Date) {
       const { rows } = await db.pool.query(
         `SELECT a.org_id, a.name, a.code, o.timezone, u.id AS user_id, u.email, u.name AS user_name, b.full_name AS holder FROM assets a
-           JOIN organizations o ON o.id = a.org_id AND coalesce((JSON_VALUE(o.location, '$.alertEmail') = 'true'), true)
+           JOIN organizations o ON o.id = a.org_id AND coalesce((JSON_VALUE(o.location, '$.alertEmail') IN ('true', '1')), true)
            JOIN users u ON u.org_id = o.id AND u.role IN ('owner','admin') AND u.is_active
            LEFT JOIN loans l ON l.asset_id = a.id AND l.returned_at IS NULL LEFT JOIN borrowers b ON b.id = l.borrower_id WHERE a.id = $1`,
         [assetId]

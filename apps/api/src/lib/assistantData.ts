@@ -35,7 +35,7 @@ export function createAssistantData(db: Db, clock: Clock, insights: InsightServi
       async activos(text: string, status?: string) {
         const m = match("concat_ws(' ', a.name, a.code, a.serial, a.brand, a.model, a.location, c.name)", text, 3);
         const { rows } = await db.pool.query(
-          `SELECT a.name, a.code, a.status, a.location, c.name AS cat, s.name AS site, b.full_name, l.due_at, count(*) OVER CAST(() AS SIGNED) AS total
+          `SELECT a.name, a.code, a.status, a.location, c.name AS cat, s.name AS site, b.full_name, l.due_at, count(*) OVER () AS total
              FROM assets a LEFT JOIN asset_categories c ON c.id = a.category_id LEFT JOIN sites s ON s.id = a.site_id
              LEFT JOIN loans l ON l.asset_id = a.id AND l.returned_at IS NULL LEFT JOIN borrowers b ON b.id = l.borrower_id
             WHERE a.org_id = $1 AND ($2 IS NULL OR a.status = $2) ${m.sql} ORDER BY length(a.name), a.code LIMIT 20`,
@@ -53,7 +53,7 @@ export function createAssistantData(db: Db, clock: Clock, insights: InsightServi
         const m = match("concat_ws(' ', a.name, a.code, b.full_name, b.group_name)", text, 3);
         const where = { abiertos: 'l.returned_at IS NULL AND $2 IS NOT NULL', vencidos: 'l.returned_at IS NULL AND l.due_at < $2', devueltos: 'l.returned_at <= $2' }[filter];
         const { rows } = await db.pool.query(
-          `SELECT q.*, count(*) OVER CAST(() AS SIGNED) AS total FROM (${LOANS} AND ${where} ${m.sql}) q ORDER BY ${filter === 'devueltos' ? 'returned_at DESC' : 'due_at'} LIMIT 25`,
+          `SELECT q.*, count(*) OVER () AS total FROM (${LOANS} AND ${where} ${m.sql}) q ORDER BY ${filter === 'devueltos' ? 'returned_at DESC' : 'due_at'} LIMIT 25`,
           [orgId, clock.now(), ...m.params]
         );
         return { total: rows[0]?.total ?? 0, prestamos: rows.map(loanRow) };

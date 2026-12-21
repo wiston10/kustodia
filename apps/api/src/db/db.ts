@@ -30,7 +30,7 @@ export interface Db {
   tx<T>(fn: (c: Client) => Promise<T>): Promise<T>;
 }
 
-/** Columnas JSON: MariaDB las entrega como texto y aquí se convierten en objetos, como hacía Postgres. */
+/** Columnas JSON: MariaDB las entrega como texto y aquí se convierten en objetos. */
 const JSON_COLUMNS = new Set([
   'policy', 'notify', 'portal', 'location', 'branding', 'privacy', 'data', 'payload', 'events', 'transports',
   'photos', 'photos_out', 'photos_in', 'damages', 'params', 'items',
@@ -46,9 +46,10 @@ const options = (url: string): mysql.PoolOptions => ({
   multipleStatements: false,
   charset: 'utf8mb4_unicode_ci',
   typeCast(field, next) {
-    // Ids de AUTO_INCREMENT como texto, igual que BIGSERIAL en Postgres
+    // Ids de AUTO_INCREMENT como texto, como los demás ids
     if (field.type === 'LONGLONG' && field.name === 'id') return field.string();
-    if (field.type === 'TINY' && field.length === 1) {
+    // BOOLEAN y las expresiones de verdadero o falso (x IS NULL, EXISTS…) llegan como enteros de un dígito
+    if (field.length === 1 && ['TINY', 'SHORT', 'LONG', 'LONGLONG', 'INT24'].includes(field.type)) {
       const v = field.string();
       return v === null ? null : v === '1';
     }
@@ -105,7 +106,7 @@ export function toMysql(sql: string, params: unknown[] = []): [string, unknown[]
   return [text, out];
 }
 
-/** Objetos y listas a JSON, como hacía Postgres con JSONB y TEXT[]. */
+/** Objetos y listas se guardan como JSON. */
 function value(v: unknown): unknown {
   if (v === undefined) return null;
   if (v && typeof v === 'object' && !(v instanceof Date) && !Buffer.isBuffer(v)) return JSON.stringify(v);

@@ -5,7 +5,7 @@
 **Préstamo y custodia de activos con QR.**
 Para cualquier organización que presta cosas y necesita saber, en todo momento, quién las tiene.
 
-`React 19` · `Fastify 5` · `PostgreSQL 16` · `TypeScript` · `npm workspaces`
+`React 19` · `Fastify 5` · `MySQL / MariaDB 10.11` · `TypeScript` · `npm workspaces`
 
 </div>
 
@@ -57,7 +57,7 @@ Kustodia resuelve lo mismo en todos: **entregar, recibir y rendir cuentas en dos
 ```text
 kustodia/
 ├── apps/
-│   ├── api/          API REST (Fastify + TypeScript + PostgreSQL)
+│   ├── api/          API REST (Fastify + TypeScript + MySQL)
 │   └── web/          Aplicación React: panel, escáner con cámara, activos, personas, ajustes
 ├── packages/
 │   └── shared/       Tipos, reglas de préstamo, plantillas por sector y formato del QR
@@ -73,7 +73,7 @@ kustodia/
 | Herramienta | Versión | Para qué |
 |---|---|---|
 | [Node.js](https://nodejs.org) | 22 LTS (mínimo 20.6) | Ejecutar la API y la web. Trae `npm`. |
-| [Docker Desktop](https://www.docker.com/products/docker-desktop/) | Reciente | Levantar PostgreSQL sin instalarlo. |
+| [Docker Desktop](https://www.docker.com/products/docker-desktop/) | Reciente | Levantar MariaDB (MySQL) sin instalarla. |
 | Git | Cualquiera | Clonar el repositorio. |
 
 Comprueba que todo está listo:
@@ -102,17 +102,17 @@ Abre `.env` y completa los valores. Para el secreto JWT y la clave de la base de
 
 ```bash
 openssl rand -hex 32     # para API_JWT_SECRET (mínimo 32 caracteres)
-openssl rand -hex 16     # para POSTGRES_PASSWORD
+openssl rand -hex 16     # para DB_PASSWORD
 ```
 
 Las variables principales:
 
 | Variable | Ejemplo | Descripción |
 |---|---|---|
-| `POSTGRES_USER` | `kustodia` | Usuario de la base de datos. |
-| `POSTGRES_PASSWORD` | *(generada)* | Clave de la base de datos. |
-| `POSTGRES_DB` | `kustodia` | Nombre de la base de datos. |
-| `DATABASE_URL` | `postgres://kustodia:CLAVE@localhost:5433/kustodia` | Debe usar **el mismo usuario y clave** de arriba. |
+| `DB_USER` | `kustodia` | Usuario de la base de datos. |
+| `DB_PASSWORD` | *(generada)* | Clave de la base de datos. |
+| `DB_NAME` | `kustodia` | Nombre de la base de datos. |
+| `DATABASE_URL` | `mysql://kustodia:CLAVE@127.0.0.1:3307/kustodia` | Debe usar **el mismo usuario y clave** de arriba. |
 | `API_PORT` | `4000` | Puerto de la API. |
 | `API_JWT_SECRET` | *(generado)* | Firma las sesiones. Nunca lo compartas. |
 | `API_JWT_EXPIRES_IN` | `12h` | Duración de la sesión. |
@@ -124,17 +124,19 @@ Las variables principales:
 > [!IMPORTANT]
 > El archivo `.env` está en `.gitignore` y **nunca** debe subirse al repositorio.
 
-### 4. Levantar PostgreSQL con Docker
+### 4. Levantar MariaDB (MySQL) con Docker
 
 ```bash
 source .env && docker run -d --name kustodia-db \
-  -e POSTGRES_USER=$POSTGRES_USER \
-  -e POSTGRES_PASSWORD=$POSTGRES_PASSWORD \
-  -e POSTGRES_DB=$POSTGRES_DB \
-  -p 5433:5432 postgres:16
+  -e MARIADB_USER=$DB_USER \
+  -e MARIADB_PASSWORD=$DB_PASSWORD \
+  -e MARIADB_DATABASE=$DB_NAME \
+  -e MARIADB_ROOT_PASSWORD=$DB_PASSWORD \
+  -p 3307:3306 mariadb:10.11 --character-set-server=utf8mb4 --collation-server=utf8mb4_unicode_ci
 ```
 
-Usamos el puerto **5433** de tu equipo para no chocar con otro Postgres instalado. Las próximas veces basta con:
+Usamos el puerto **3307** de tu equipo para no chocar con otro MySQL instalado. Es la misma base que usa el hosting
+compartido de Hostinger. Las próximas veces basta con:
 
 ```bash
 docker start kustodia-db
@@ -211,23 +213,24 @@ encolando préstamos sin conexión.
 
 ```bash
 npm run typecheck   # Tipos en shared, api y web
-npm run test        # shared, web y API contra un Postgres real
+npm run test        # shared, web y API contra una MariaDB real
 npm run build       # Compila la API y la web
 ```
 
 Los tests de la API crean y borran su propia base de datos. Necesitan `TEST_DATABASE_URL` en el `.env`, con un
-usuario que pueda crear bases, por ejemplo `postgres://kustodia:cambiarCLAVE@localhost:5433/postgres`.
+usuario que pueda crear bases, por ejemplo `mysql://root:CLAVE@127.0.0.1:3307/mysql` (con el contenedor del paso 4, la clave
+de root es la misma `DB_PASSWORD`).
 
-La CI de GitHub (`.github/workflows/ci.yml`) corre en cada push y en cada pull request: levanta Postgres, instala, revisa
+La CI de GitHub (`.github/workflows/ci.yml`) corre en cada push y en cada pull request: levanta MariaDB, instala, revisa
 tipos, ejecuta las pruebas, compila la API y la web, busca claves filtradas con gitleaks y construye las imágenes Docker.
 
 ## Solución de problemas
 
 | Síntoma | Causa | Solución |
 |---|---|---|
-| `ECONNREFUSED 127.0.0.1:5433` | La base de datos no está corriendo. | `docker start kustodia-db` |
-| `password authentication failed` (código `28P01`) | La clave de `DATABASE_URL` no coincide con la del contenedor. | Iguala las claves en `.env`, o recrea el contenedor con `docker rm -f kustodia-db` y repite el paso 4. |
-| `column ... does not exist` o error 500 al iniciar sesión | Faltan migraciones. | `npm run migrate` |
+| `ECONNREFUSED 127.0.0.1:3307` | La base de datos no está corriendo. | `docker start kustodia-db` |
+| `Access denied for user` (código `ER_ACCESS_DENIED_ERROR`) | La clave de `DATABASE_URL` no coincide con la del contenedor. | Iguala las claves en `.env`, o recrea el contenedor con `docker rm -f kustodia-db` y repite el paso 4. |
+| `Unknown column` o error 500 al iniciar sesión | Faltan migraciones. | `npm run migrate` |
 | `API_JWT_SECRET debe tener al menos 32 caracteres` | Secreto vacío o corto. | Genera uno con `openssl rand -hex 32`. |
 | `El registro de nuevas organizaciones está deshabilitado` | `ALLOW_SIGNUP=false`. | Ponlo en `true` y reinicia la API. |
 | `Unsupported URL Type "workspace:"` | Versión vieja del repo. | Actualiza el repo y corre `npm install`. |
@@ -295,6 +298,12 @@ Al arrancar, la API aplica las migraciones sola. Para crear el super admin en AW
 
    La primera envía las llamadas de la web a la API, sin tocar CORS. La segunda deja que React maneje rutas
    como `/plataforma`.
+
+### Pasar datos de una instalación vieja con Postgres
+
+Si ya tenías Kustodia con Postgres, `scripts/postgres-a-mysql.mjs` copia los datos una sola vez: primero `exportar` desde
+el contenedor de Postgres a archivos JSON, y luego `importar` en la MySQL nueva (ya migrada y vacía). Las instrucciones
+están al inicio del script.
 
 ### Alternativa: todo con Docker
 

@@ -110,13 +110,20 @@ export async function portalRoutes(app: FastifyInstance, { db, clock, messenger,
 
   app.post('/portal/link', limit, async (req) => {
     const { token } = z.object({ token: z.string().min(20).max(100) }).parse(req.body);
-    const { rows } = await db.pool.query(
-      `UPDATE portal_access p SET used_at = $2 FROM borrowers b JOIN organizations o ON o.id = b.org_id
-        WHERE b.id = p.borrower_id AND p.kind = 'enlace' AND p.secret_hash = $1 AND p.used_at IS NULL AND p.expires_at > $2
-          AND b.is_active AND o.is_active AND (JSON_VALUE(o.portal, '$.enabled') = 'true')
-       RETURNING b.id, b.org_id, b.full_name`,
-      [sha(token), clock.now()]
-    );
+    const now = clock.now();
+    const rows = await db.tx(async (c) => {
+      const found = (
+        await c.query(
+          `SELECT p.id AS access_id, b.id, b.org_id, b.full_name FROM portal_access p JOIN borrowers b ON b.id = p.borrower_id JOIN organizations o ON o.id = b.org_id
+            WHERE p.kind = 'enlace' AND p.secret_hash = $1 AND p.used_at IS NULL AND p.expires_at > $2
+              AND b.is_active AND o.is_active AND (JSON_VALUE(o.portal, '$.enabled') IN ('true', '1')) FOR UPDATE`,
+          [sha(token), now]
+        )
+      ).rows;
+      if (!found[0]) return [];
+      const used = await c.query('UPDATE portal_access SET used_at = $2 WHERE id = $1 AND used_at IS NULL', [found[0].access_id, now]);
+      return used.rowCount ? found : [];
+    });
     if (!rows[0]) throw new AppError('UNAUTHORIZED', 'Este enlace ya se usó o venció. Pide uno nuevo.');
     return signIn(rows[0]);
   });
@@ -179,7 +186,7 @@ export async function portalRoutes(app: FastifyInstance, { db, clock, messenger,
         ORDER BY (a.status = 'disponible') DESC, a.name LIMIT 60`,
       [req.user.orgId, search]
     );
-    return { items: rows };
+    return { items: rows.map((r) => ({ ...r, requiresApproval: Boolean(r.requiresApproval) })) };
   });
 
   const when = z.string().datetime({ offset: true });

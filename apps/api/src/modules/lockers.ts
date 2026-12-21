@@ -130,7 +130,7 @@ export async function lockerRoutes(app: FastifyInstance, { db, lockers, allowPri
     const { rows } = await db.pool.query(
       `SELECT o.*, l.name AS locker_name, d.number, a.name AS asset_name, coalesce(b.full_name, u.name) AS who FROM locker_openings o
          JOIN locker_doors d ON d.id = o.door_id JOIN lockers l ON l.id = d.locker_id LEFT JOIN assets a ON a.id = o.asset_id
-         LEFT JOIN borrowers b ON b.id = o.borrower_id LEFT JOIN users u ON u.id = o.user_id WHERE o.org_id = $1 ORDER BY o.at DESC LIMIT 50`,
+         LEFT JOIN borrowers b ON b.id = o.borrower_id LEFT JOIN users u ON u.id = o.user_id WHERE o.org_id = $1 ORDER BY o.at DESC, o.seq DESC LIMIT 50`,
       [req.user.orgId]
     );
     return { items: rows.map((r) => ({ id: r.id, lockerName: r.locker_name, door: r.number, reason: r.reason, who: r.who, assetName: r.asset_name, ok: r.ok, error: r.error, at: r.at.toISOString() })) };

@@ -15,7 +15,7 @@ const schema = z.object({
   NODE_ENV: z.enum(['development', 'test', 'production']).default('development'),
   API_PORT: z.coerce.number().int().positive().default(4000),
   API_HOST: z.string().default('0.0.0.0'),
-  DATABASE_URL: z.string().url(),
+  DATABASE_URL: z.string().url().refine((u) => /^(mysql|mariadb):\/\//.test(u), 'DATABASE_URL debe empezar con mysql://'),
   API_JWT_SECRET: z.string().min(32, 'API_JWT_SECRET debe tener al menos 32 caracteres'),
   API_JWT_EXPIRES_IN: z.string().default('12h'),
   API_CORS_ORIGIN: z.string().default(''),

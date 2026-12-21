@@ -585,6 +585,7 @@ CREATE TABLE locker_openings (
   ok           BOOLEAN,                         -- null mientras responde el locker
   error        TEXT,
   at           DATETIME(3) NOT NULL,
+  seq          BIGINT NOT NULL AUTO_INCREMENT UNIQUE,  -- desempata aperturas del mismo instante
   INDEX idx_locker_openings_org (org_id, at),
   FOREIGN KEY (org_id) REFERENCES organizations(id) ON DELETE CASCADE,
   FOREIGN KEY (door_id) REFERENCES locker_doors(id) ON DELETE CASCADE,
