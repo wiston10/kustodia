@@ -1,5 +1,6 @@
-import { useCallback, useEffect, useState } from 'react';
+import { Fragment, useCallback, useEffect, useState } from 'react';
 import { LogOut } from 'lucide-react';
+import { BILLING_ACTION_LABEL, FEATURE_LABEL, OVERRIDE_LABEL, type BillingChange, type EntitlementOverride, type Feature, type OverrideKind } from '@kustodia/shared';
 import { Alert, Button, Card, Field, inputCls } from '../ui';
 import { API_BASE } from '../lib/api';
 import { DynamicCodeField, useDynamicCode } from '../lib/security';
@@ -56,6 +57,7 @@ export function PlatformApp() {
   }, []);
 
   const logout = () => (localStorage.removeItem(TOKEN_KEY), setAdmin(null));
+  const [changes, setChanges] = useState(0);
 
   if (checking) return <div className="p-8 text-center text-slate-500">Cargando…</div>;
   if (!admin) return <PlatformLogin onLogin={setAdmin} />;
@@ -66,11 +68,24 @@ export function PlatformApp() {
           <div className="text-lg font-extrabold text-brand-700">Kustodia · Admin</div>
           <div className="text-xs text-slate-500">{admin.name}</div>
         </div>
-        <Button variant="ghost" onClick={logout}>
-          <LogOut size={16} /> Salir
-        </Button>
+        <div className="flex gap-2">
+          <Button
+            variant="ghost"
+            onClick={async () => {
+              if (!confirm('¿Cerrar tu sesión de super admin en todos los equipos, incluido este?')) return;
+              await call('/logout-all', { body: {} }).catch(() => {});
+              logout();
+            }}
+          >
+            Cerrar todas mis sesiones
+          </Button>
+          <Button variant="ghost" onClick={logout}>
+            <LogOut size={16} /> Salir
+          </Button>
+        </div>
       </div>
-      <Organizations onUnauthorized={logout} />
+      <Organizations onUnauthorized={logout} onChanged={() => setChanges((n) => n + 1)} />
+      <BillingChanges refresh={changes} />
     </div>
   );
 }
@@ -121,25 +136,39 @@ function PlatformLogin({ onLogin }: { onLogin: (a: { name: string }) => void }) 
   );
 }
 
-function Organizations({ onUnauthorized }: { onUnauthorized: () => void }) {
+function Organizations({ onUnauthorized, onChanged }: { onUnauthorized: () => void; onChanged: () => void }) {
   const [orgs, setOrgs] = useState<PlatformOrg[] | null>(null);
   const [error, setError] = useState<string | null>(null);
 
-  const load = useCallback(() => {
-    call<PlatformOrg[]>('/organizations')
-      .then(setOrgs)
-      .catch((e) => (e.status === 401 ? onUnauthorized() : setError(e.message)));
-  }, [onUnauthorized]);
-  useEffect(load, [load]);
+  const load = useCallback(
+    () =>
+      call<PlatformOrg[]>('/organizations')
+        .then(setOrgs)
+        .catch((e) => (e.status === 401 ? onUnauthorized() : setError(e.message))),
+    [onUnauthorized]
+  );
+  useEffect(() => void load(), [load]);
+  /** Tras un cambio: datos nuevos, campos con su valor nuevo y registro comercial al día. */
+  const refresh = async () => {
+    await load();
+    setVersion((v) => v + 1);
+    onChanged();
+  };
 
+  const [open, setOpen] = useState<string | null>(null);
+  const [version, setVersion] = useState(0);
+
+  /** Todo cambio manual pide el motivo: queda en el registro comercial con el antes y el después. */
   async function update(id: string, patch: Partial<Pick<PlatformOrg, 'plan' | 'assetLimit' | 'isActive'>> & { customDomain?: string }) {
     setError(null);
+    const reason = prompt('Motivo del cambio (queda en el registro comercial):')?.trim();
+    if (!reason) return setVersion((v) => v + 1); // cancelado: los campos vuelven a su valor
     try {
-      await call(`/organizations/${id}`, { method: 'PATCH', body: patch });
-      load();
+      await call(`/organizations/${id}`, { method: 'PATCH', body: { ...patch, reason } });
     } catch (e) {
       setError((e as Error).message);
     }
+    await refresh();
   }
 
   if (!orgs) return error ? <Alert>{error}</Alert> : <div className="text-slate-500">Cargando…</div>;
@@ -166,7 +195,8 @@ function Organizations({ onUnauthorized }: { onUnauthorized: () => void }) {
           </thead>
           <tbody>
             {orgs.map((o) => (
-              <tr key={o.id} className="border-t border-slate-100">
+              <Fragment key={`${o.id}-${version}`}>
+              <tr className="border-t border-slate-100">
                 <td className="p-3">
                   <div className="font-semibold">{o.name}</div>
                   <div className="text-xs text-slate-500">{o.ownerEmail ?? 'sin dueño'} · {new Date(o.createdAt).toLocaleDateString()}</div>
@@ -183,7 +213,7 @@ function Organizations({ onUnauthorized }: { onUnauthorized: () => void }) {
                 <td className="p-3 capitalize">{o.sector}</td>
                 <td className="p-3 text-xs">{o.users} usuarios · {o.assets} activos · {o.openLoans} préstamos abiertos</td>
                 <td className="p-3">
-                  <select className={inputCls} value={o.plan} onChange={(e) => update(o.id, { plan: e.target.value as PlatformOrg['plan'] })}>
+                  <select className={inputCls} defaultValue={o.plan} onChange={(e) => update(o.id, { plan: e.target.value as PlatformOrg['plan'] })}>
                     {PLANS.map((p) => <option key={p} value={p}>{p}</option>)}
                   </select>
                   {o.planUntil && (
@@ -202,15 +232,233 @@ function Organizations({ onUnauthorized }: { onUnauthorized: () => void }) {
                   />
                 </td>
                 <td className="p-3">
-                  <Button variant={o.isActive ? 'secondary' : 'primary'} onClick={() => update(o.id, { isActive: !o.isActive })}>
-                    {o.isActive ? 'Suspender' : 'Reactivar'}
-                  </Button>
+                  <div className="flex flex-col gap-1">
+                    <Button variant={o.isActive ? 'secondary' : 'primary'} onClick={() => update(o.id, { isActive: !o.isActive })}>
+                      {o.isActive ? 'Suspender' : 'Reactivar'}
+                    </Button>
+                    <Button variant="ghost" aria-expanded={open === o.id} onClick={() => setOpen(open === o.id ? null : o.id)}>
+                      Excepciones
+                    </Button>
+                  </div>
                 </td>
               </tr>
+              {open === o.id && (
+                <tr className="border-t border-slate-100 bg-slate-50">
+                  <td colSpan={6} className="p-3">
+                    <Overrides orgId={o.id} onChange={refresh} />
+                  </td>
+                </tr>
+              )}
+              </Fragment>
             ))}
           </tbody>
         </table>
       </Card>
     </div>
+  );
+}
+
+interface OverridesInfo {
+  items: EntitlementOverride[];
+  features: Feature[];
+  usageLimits: string[];
+}
+
+const USAGE_LABEL: Record<string, string> = { assistantQuestionsPerDay: 'Preguntas al asistente por día' };
+const LIMIT_KINDS: OverrideKind[] = ['asset_limit', 'user_limit', 'site_limit'];
+
+function overrideText(o: Pick<EntitlementOverride, 'kind' | 'key' | 'value'>) {
+  if (o.kind === 'feature') return `${FEATURE_LABEL[o.key as Feature] ?? o.key}: ${o.value ? 'incluida' : 'cerrada'}`;
+  const what = o.kind === 'usage_limit' ? USAGE_LABEL[o.key] ?? o.key : OVERRIDE_LABEL[o.kind];
+  return `${what}: ${o.value === null ? 'sin límite' : Number(o.value).toLocaleString('es-CO')}`;
+}
+
+/** Excepciones comerciales de una organización: límites o secciones fuera de su plan, con motivo y vigencia. */
+function Overrides({ orgId, onChange }: { orgId: string; onChange: () => void }) {
+  const [info, setInfo] = useState<OverridesInfo | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [kind, setKind] = useState<OverrideKind>('asset_limit');
+  const [key, setKey] = useState('');
+  const [value, setValue] = useState('');
+  const [reason, setReason] = useState('');
+  const [expires, setExpires] = useState('');
+  const [busy, setBusy] = useState(false);
+
+  const load = useCallback(() => {
+    call<OverridesInfo>(`/organizations/${orgId}/overrides`).then(setInfo).catch((e) => setError(e.message));
+  }, [orgId]);
+  useEffect(load, [load]);
+
+  async function run(fn: () => Promise<unknown>) {
+    setBusy(true);
+    setError(null);
+    try {
+      await fn();
+      load();
+      onChange();
+      return true;
+    } catch (e) {
+      setError((e as Error).message);
+      return false;
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function create(e: React.FormEvent) {
+    e.preventDefault();
+    const parsed =
+      kind === 'feature' ? value === 'true' : value.trim() === '' && kind !== 'asset_limit' ? null : Number(value);
+    const ok = await run(() =>
+      call(`/organizations/${orgId}/overrides`, {
+        body: {
+          kind,
+          ...(kind === 'feature' || kind === 'usage_limit' ? { key } : {}),
+          value: parsed,
+          reason,
+          ...(expires ? { expiresAt: new Date(`${expires}T23:59:59`).toISOString() } : {}),
+        },
+      })
+    );
+    if (ok) (setValue(''), setReason(''), setExpires(''));
+  }
+
+  function revoke(id: string) {
+    const why = prompt('Motivo para revocar la excepción:')?.trim();
+    if (why) run(() => call(`/overrides/${id}/revoke`, { body: { reason: why } }));
+  }
+
+  if (!info) return error ? <Alert>{error}</Alert> : <div className="text-xs text-slate-500">Cargando excepciones…</div>;
+  const kinds: OverrideKind[] = [...LIMIT_KINDS, ...(info.features.length ? (['feature'] as const) : []), ...(info.usageLimits.length ? (['usage_limit'] as const) : [])];
+  return (
+    <div className="space-y-3 text-sm">
+      {info.items.length === 0 ? (
+        <p className="text-xs text-slate-500">Sin excepciones: la organización tiene lo de su plan.</p>
+      ) : (
+        <ul className="divide-y divide-slate-200 rounded-lg border border-slate-200 bg-white">
+          {info.items.map((o) => (
+            <li key={o.id} className="flex flex-wrap items-start justify-between gap-2 p-2">
+              <div>
+                <div className={`font-medium ${o.revokedAt ? 'text-slate-400 line-through' : ''}`}>{overrideText(o)}</div>
+                <div className="text-xs text-slate-500">
+                  {o.reason} · {o.createdByName}, {new Date(o.createdAt).toLocaleDateString()}
+                  {o.expiresAt && ` · vence ${new Date(o.expiresAt).toLocaleDateString()}`}
+                  {o.revokedAt && ` · revocada por ${o.revokedByName}: ${o.revokeReason}`}
+                </div>
+              </div>
+              {!o.revokedAt && (
+                <Button variant="ghost" disabled={busy} onClick={() => revoke(o.id)}>
+                  Revocar
+                </Button>
+              )}
+            </li>
+          ))}
+        </ul>
+      )}
+      <form onSubmit={create} className="grid gap-2 md:grid-cols-6">
+        <Field label="Tipo">
+          <select
+            className={inputCls}
+            value={kind}
+            onChange={(e) => {
+              const k = e.target.value as OverrideKind;
+              setKind(k);
+              setKey(k === 'feature' ? info.features[0] ?? '' : k === 'usage_limit' ? info.usageLimits[0] ?? '' : '');
+              setValue(k === 'feature' ? 'true' : '');
+            }}
+          >
+            {kinds.map((k) => <option key={k} value={k}>{OVERRIDE_LABEL[k]}</option>)}
+          </select>
+        </Field>
+        {kind === 'feature' && (
+          <Field label="Sección">
+            <select className={inputCls} value={key} onChange={(e) => setKey(e.target.value)}>
+              {info.features.map((f) => <option key={f} value={f}>{FEATURE_LABEL[f]}</option>)}
+            </select>
+          </Field>
+        )}
+        {kind === 'usage_limit' && (
+          <Field label="Consumo">
+            <select className={inputCls} value={key} onChange={(e) => setKey(e.target.value)}>
+              {info.usageLimits.map((u) => <option key={u} value={u}>{USAGE_LABEL[u] ?? u}</option>)}
+            </select>
+          </Field>
+        )}
+        <Field label="Valor" hint={kind === 'feature' ? undefined : kind === 'asset_limit' ? 'Número de activos' : 'Vacío = sin límite'}>
+          {kind === 'feature' ? (
+            <select className={inputCls} value={value} onChange={(e) => setValue(e.target.value)}>
+              <option value="true">Incluir</option>
+              <option value="false">Cerrar</option>
+            </select>
+          ) : (
+            <input className={inputCls} type="number" min={0} value={value} onChange={(e) => setValue(e.target.value)} required={kind === 'asset_limit'} />
+          )}
+        </Field>
+        <Field label="Vence (opcional)">
+          <input className={inputCls} type="date" value={expires} onChange={(e) => setExpires(e.target.value)} />
+        </Field>
+        <Field label="Motivo">
+          <input className={inputCls} value={reason} onChange={(e) => setReason(e.target.value)} minLength={5} required placeholder="Ej.: piloto acordado con ventas" />
+        </Field>
+        <div className="flex items-end">
+          <Button className="w-full" disabled={busy}>Agregar excepción</Button>
+        </div>
+      </form>
+      {error && <Alert>{error}</Alert>}
+    </div>
+  );
+}
+
+/** Registro comercial de toda la plataforma: cambios manuales, excepciones e incidencias de pago. */
+function BillingChanges({ refresh }: { refresh: number }) {
+  const [action, setAction] = useState('');
+  const [data, setData] = useState<{ items: BillingChange[]; total: number } | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  useEffect(() => {
+    setData(null);
+    call<{ items: BillingChange[]; total: number }>(`/billing-changes?pageSize=50${action ? `&action=${action}` : ''}`)
+      .then(setData)
+      .catch((e) => setError(e.message));
+  }, [action, refresh]);
+
+  const show = (v: Record<string, unknown>) =>
+    Object.entries(v)
+      .filter(([, x]) => x !== null && x !== undefined && x !== '')
+      .map(([k, x]) => `${k}: ${String(x)}`)
+      .join(' · ');
+
+  return (
+    <Card className="mt-4 space-y-3 text-sm">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <h2 className="font-semibold">Registro comercial</h2>
+        <select className={`${inputCls} max-w-64`} aria-label="Filtrar por tipo" value={action} onChange={(e) => setAction(e.target.value)}>
+          <option value="">Todo</option>
+          {Object.entries(BILLING_ACTION_LABEL).map(([k, label]) => <option key={k} value={k}>{label}</option>)}
+        </select>
+      </div>
+      {error && <Alert>{error}</Alert>}
+      {!data ? (
+        <p className="text-xs text-slate-500">Cargando…</p>
+      ) : data.items.length === 0 ? (
+        <p className="text-xs text-slate-500">Sin registros.</p>
+      ) : (
+        <ul className="divide-y divide-slate-100">
+          {data.items.map((c) => (
+            <li key={c.id} className="py-2">
+              <div className="flex flex-wrap justify-between gap-2">
+                <span className={`font-medium ${c.action === 'incidencia_monto' ? 'text-rose-700' : ''}`}>
+                  {BILLING_ACTION_LABEL[c.action] ?? c.action} · {c.orgName ?? 'organización borrada'}
+                </span>
+                <span className="text-xs text-slate-500">{new Date(c.at).toLocaleString()} · {c.actorName}</span>
+              </div>
+              {c.reason && <div className="text-xs text-slate-600">Motivo: {c.reason}</div>}
+              {Object.keys(c.before).length > 0 && <div className="text-xs text-slate-500">Antes: {show(c.before)}</div>}
+              {Object.keys(c.after).length > 0 && <div className="text-xs text-slate-500">Después: {show(c.after)}</div>}
+            </li>
+          ))}
+        </ul>
+      )}
+      {data && data.total > data.items.length && <p className="text-xs text-slate-500">Mostrando los {data.items.length} más recientes de {data.total}.</p>}
+    </Card>
   );
 }

@@ -33,6 +33,7 @@ export function SettingsPage({ info, onChange, onLogout }: { info: SessionInfo; 
         <PolicyCard info={info} editable={isOwner} onChange={onChange} />
         {canManage && <NotificationsCard />}
         <BiometricsCard />
+        <SessionsCard onLogout={onLogout} />
         {canManage && <CategoriesCard />}
         {canManage && <TeamCard isOwner={isOwner} />}
         {canManage && <AssistantCard />}
@@ -187,6 +188,15 @@ function TeamCard({ isOwner }: { isOwner: boolean }) {
       setError((err as Error).message);
     }
   }
+  async function logoutUser(u: User) {
+    if (!confirm(`¿Cerrar las sesiones abiertas de ${u.name}? Tendrá que volver a entrar en todos sus equipos.`)) return;
+    try {
+      await api(`/users/${u.id}/logout-all`, { body: {} });
+      setError(null);
+    } catch (err) {
+      setError((err as Error).message);
+    }
+  }
   return (
     <Card>
       <h2 className="mb-2 font-semibold">Equipo</h2>
@@ -212,9 +222,16 @@ function TeamCard({ isOwner }: { isOwner: boolean }) {
               )}
             </div>
             {u.role !== 'owner' && (
-              <Button variant="ghost" onClick={() => update(u, { isActive: !u.isActive })}>
-                {u.isActive ? 'Desactivar' : 'Activar'}
-              </Button>
+              <div className="flex flex-col items-end">
+                <Button variant="ghost" onClick={() => update(u, { isActive: !u.isActive })}>
+                  {u.isActive ? 'Desactivar' : 'Activar'}
+                </Button>
+                {u.isActive && (
+                  <Button variant="ghost" className="text-xs" onClick={() => logoutUser(u)} title="Por ejemplo, si perdió el celular">
+                    Cerrar sus sesiones
+                  </Button>
+                )}
+              </div>
             )}
           </li>
         ))}
@@ -300,6 +317,30 @@ function BiometricsCard() {
         <Alert kind="info">Este navegador o dispositivo no tiene Face ID / huella disponible.</Alert>
       )}
       {msg && <Alert kind={msg.kind}>{msg.text}</Alert>}
+    </Card>
+  );
+}
+
+/** Cerrar la sesión en todos los equipos: celular perdido, computador compartido. */
+function SessionsCard({ onLogout }: { onLogout: () => void }) {
+  const [error, setError] = useState<string | null>(null);
+  async function logoutAll() {
+    if (!confirm('¿Cerrar tu sesión en todos los equipos, incluido este? Tendrás que volver a entrar.')) return;
+    try {
+      await api('/auth/logout-all', { body: {} });
+      onLogout();
+    } catch (e) {
+      setError((e as Error).message);
+    }
+  }
+  return (
+    <Card className="space-y-3 text-sm">
+      <h2 className="flex items-center gap-2 font-semibold">
+        <LogOut size={18} className="text-brand-700" /> Sesiones
+      </h2>
+      <p className="text-slate-600">Si perdiste un equipo o entraste en uno compartido, cierra tu sesión en todos a la vez.</p>
+      <Button variant="secondary" onClick={logoutAll}>Cerrar sesión en todos los equipos</Button>
+      {error && <Alert>{error}</Alert>}
     </Card>
   );
 }

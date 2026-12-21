@@ -234,7 +234,8 @@ describe('reservas', () => {
 describe('plan e inventario', () => {
   it('no deja pasar del límite de activos del plan', async () => {
     const small = await registerOrg(t, 'Plan pequeño', 'otro');
-    await t.pool.query('UPDATE organizations SET asset_limit = 2 WHERE id = $1', [small.org.id]);
+    // Excepción de 2 activos (el límite sale de las capacidades, no de la columna organizations.asset_limit)
+    await t.pool.query(`INSERT INTO org_entitlement_overrides (org_id, kind, value, reason, created_by_name) VALUES ($1, 'asset_limit', '2', 'prueba', 'test')`, [small.org.id]);
     expect((await t.call('POST', '/assets', small.token, { name: 'Uno' })).status).toBe(201);
     expect((await t.call('POST', '/assets', small.token, { name: 'Dos' })).status).toBe(201);
     const third = await t.call('POST', '/assets', small.token, { name: 'Tres' });

@@ -1,3 +1,4 @@
+import { PLAN_ENTITLEMENTS } from './entitlements';
 import type { LoanPolicy, Plan } from './types';
 
 export const DEFAULT_POLICY: LoanPolicy = {
@@ -13,12 +14,12 @@ export function resolvePolicy(partial: Partial<LoanPolicy> | null | undefined): 
   return { ...DEFAULT_POLICY, ...(partial ?? {}) };
 }
 
-/** Activos permitidos por plan (la suscripción se cobra por número de activos). */
+/** Activos permitidos por plan. Se definen en entitlements.ts; esto queda por compatibilidad. */
 export const PLAN_ASSET_LIMITS: Record<Plan, number> = {
-  gratis: 50,
-  basico: 500,
-  pro: 5000,
-  empresarial: 100000,
+  gratis: PLAN_ENTITLEMENTS.gratis.assetLimit,
+  basico: PLAN_ENTITLEMENTS.basico.assetLimit,
+  pro: PLAN_ENTITLEMENTS.pro.assetLimit,
+  empresarial: PLAN_ENTITLEMENTS.empresarial.assetLimit,
 };
 
 const DAY_MS = 86_400_000;

@@ -20,6 +20,8 @@ export interface TokenClaims {
   /** Solo en kioscos. */
   siteId?: string;
   orgName?: string;
+  /** Versión de sesiones del usuario o super admin al firmar; si después sube, el token deja de valer. Sin valor = 0. */
+  tv?: number;
 }
 
 declare module '@fastify/jwt' {
@@ -64,12 +66,13 @@ export default fp<{ secret: string; expiresIn: string; db: Db; keyAuth: KeyAuth 
       if (req.user.kind) throw new AppError('FORBIDDEN', 'Usa una cuenta de la organización.');
       // El rol y el estado se leen de la base: un usuario desactivado (o su organización suspendida) pierde acceso de inmediato.
       const { rows } = await opts.db.pool.query(
-        `SELECT u.role, u.is_active AND o.is_active AS is_active
+        `SELECT u.role, u.is_active AND o.is_active AS is_active, u.token_version
            FROM users u JOIN organizations o ON o.id = u.org_id
           WHERE u.id = $1 AND u.org_id = $2`,
         [req.user.sub, req.user.orgId]
       );
       if (!rows[0] || !rows[0].is_active) throw new AppError('UNAUTHORIZED', 'Usuario u organización inactivos.');
+      if ((req.user.tv ?? 0) !== rows[0].token_version) throw new AppError('UNAUTHORIZED', 'Tu sesión se cerró. Inicia sesión de nuevo.');
       req.user.role = rows[0].role;
       if (roles && !roles.includes(req.user.role)) {
         throw new AppError('FORBIDDEN', 'No tienes permiso para esta acción.');
@@ -85,8 +88,9 @@ export default fp<{ secret: string; expiresIn: string; db: Db; keyAuth: KeyAuth 
         throw new AppError('UNAUTHORIZED', 'Sesión inválida o vencida. Inicia sesión de nuevo.');
       }
       if (req.user.kind !== 'platform') throw new AppError('FORBIDDEN', 'Solo para super administradores.');
-      const { rows } = await opts.db.pool.query('SELECT is_active FROM platform_admins WHERE id = $1', [req.user.sub]);
+      const { rows } = await opts.db.pool.query('SELECT is_active, token_version FROM platform_admins WHERE id = $1', [req.user.sub]);
       if (!rows[0]?.is_active) throw new AppError('UNAUTHORIZED', 'Super administrador inactivo.');
+      if ((req.user.tv ?? 0) !== rows[0].token_version) throw new AppError('UNAUTHORIZED', 'Tu sesión se cerró. Inicia sesión de nuevo.');
     };
   });
 });

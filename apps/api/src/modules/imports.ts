@@ -7,7 +7,7 @@ import { ROLES } from '../plugins/auth';
 import { ctxOf, optText, type Ctx } from './context';
 import { addEvent } from './events';
 import { resolveSite } from './sites';
-import { assertAssetCapacity } from './planService';
+import { assertAssetCapacity } from './entitlements';
 
 const MAX_ROWS = 5000;
 /** Señal interna para deshacer la transacción en modo prueba sin tratarlo como error. */

@@ -33,7 +33,7 @@ export interface Db {
 /** Columnas JSON: MariaDB las entrega como texto y aquí se convierten en objetos. */
 const JSON_COLUMNS = new Set([
   'policy', 'notify', 'portal', 'location', 'branding', 'privacy', 'data', 'payload', 'events', 'transports',
-  'photos', 'photos_out', 'photos_in', 'damages', 'params', 'items',
+  'photos', 'photos_out', 'photos_in', 'damages', 'params', 'items', 'value', 'old_values', 'new_values',
 ]);
 
 const options = (url: string): mysql.PoolOptions => ({

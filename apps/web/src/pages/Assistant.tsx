@@ -12,6 +12,8 @@ interface State {
   enabled: boolean;
   usedToday: number;
   dailyLimit: number;
+  /** false: el plan de la organización no incluye el asistente. */
+  included: boolean;
 }
 const EXAMPLES = ['¿Qué está vencido?', '¿Qué portátiles hay disponibles?', '¿Qué préstamos tienen riesgo?', '¿Qué debería comprar?'];
 
@@ -52,7 +54,10 @@ export function AssistantPage() {
     <>
       <PageHeader title="Asistente" />
       <Card className="mx-auto flex max-w-3xl flex-col gap-4">
-        {turns.length === 0 && (
+        {state.data && !state.data.included && (
+          <Alert kind="info">El asistente no está incluido en el plan de tu organización. El dueño puede revisarlo en Ajustes → Plan.</Alert>
+        )}
+        {turns.length === 0 && state.data?.included !== false && (
           <div className="space-y-3 py-6 text-center">
             <Sparkles className="mx-auto text-brand-700" size={32} />
             <p className="text-slate-600">Pregunta por tus activos, préstamos o personas. Por ejemplo, ¿quién tiene el portátil 23?</p>

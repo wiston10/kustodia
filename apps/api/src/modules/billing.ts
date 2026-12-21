@@ -3,7 +3,7 @@ import type { FastifyInstance } from 'fastify';
 import type { Client } from '../db/db';
 import { z } from 'zod';
 import {
-  addMonths, PAID_PLANS, PLAN_ASSET_LIMITS, PLAN_LABEL, planOffers, TRIAL_DAYS,
+  addMonths, PAID_PLANS, PLAN_LABEL, planOffers, TRIAL_DAYS,
   type BillingProvider, type PaidPlan, type PublicPlans,
 } from '@kustodia/shared';
 import type { Db, Queryable } from '../db/db';
@@ -16,7 +16,9 @@ import {
 import { ROLES } from '../plugins/auth';
 import { ctxOf } from './context';
 import { toOrg, toPayment } from './mappers';
-import { countAssets, expirePlans } from './planService';
+import { countAssets, expirePlans, syncAssetLimits } from './planService';
+import { entitlementsForPlan } from './entitlements';
+import { recordBillingChange } from './billingLog';
 
 export interface BillingConfig {
   appUrl: string;
@@ -60,12 +62,40 @@ export function createBillingService(db: Db, clock: Clock, cfg: BillingConfig) {
   }
 
   async function setPlan(c: Queryable, org: any, v: { plan: PaidPlan; status: string; provider: BillingProvider | null; until: Date | null }) {
-    const limit = PLAN_ASSET_LIMITS[v.plan];
-    await c.query(
-      `UPDATE organizations SET plan = $2, billing_status = $3, billing_provider = $4, plan_until = $5, asset_limit = $6 WHERE id = $1`,
-      // Un límite ampliado a mano por el super admin se conserva mientras no cambie el plan.
-      [org.id, v.plan, v.status, v.provider, v.until, org.plan === v.plan ? Math.max(org.asset_limit, limit) : limit]
-    );
+    await c.query(`UPDATE organizations SET plan = $2, billing_status = $3, billing_provider = $4, plan_until = $5 WHERE id = $1`, [
+      org.id, v.plan, v.status, v.provider, v.until,
+    ]);
+    // El límite sale del plan, salvo una excepción vigente del super admin, que se conserva aunque cambie el plan.
+    await syncAssetLimits(c, clock.now(), org.id);
+  }
+
+  /** Antes de cobrar: el plan nuevo debe alcanzar para los activos que ya hay (contando las excepciones). */
+  async function assertFits(orgId: string, plan: PaidPlan) {
+    const used = await countAssets(db.pool, orgId);
+    const limit = (await entitlementsForPlan(db.pool, orgId, plan, clock.now())).assetLimit;
+    if (used > limit) throw new AppError('PLAN_LIMIT', `Tienes ${used} activos y el plan ${PLAN_LABEL[plan]} permite ${limit}.`);
+  }
+
+  /**
+   * Una suscripción con tarjeta que ya no cobra (cancelada o expirada en Stripe) se libera para poder pagar de otra forma.
+   * Si sigue viva, aunque esté atrasada, se pide resolverla en Stripe para no cobrar dos veces.
+   */
+  async function assertNoLiveCardSubscription(org: any) {
+    if (!org.stripe_subscription_id) return;
+    if (!stripe) throw new AppError('CONFLICT', 'Ya tienes una suscripción con tarjeta. Cambia de plan o cancélala desde "Administrar suscripción".');
+    const sub = await stripe.getSubscription(org.stripe_subscription_id);
+    if (['canceled', 'incomplete_expired'].includes(sub.status)) {
+      await db.pool.query('UPDATE organizations SET stripe_subscription_id = NULL WHERE id = $1 AND stripe_subscription_id = $2', [org.id, sub.id]);
+      await recordBillingChange(db.pool, {
+        orgId: org.id, actorKind: 'sistema', actorName: 'Kustodia', action: 'suscripcion_liberada',
+        before: { stripeSubscription: sub.id, stripeStatus: sub.status }, at: clock.now(),
+      });
+      return;
+    }
+    if (['past_due', 'unpaid', 'incomplete'].includes(sub.status)) {
+      throw new AppError('CONFLICT', 'Tu suscripción con tarjeta tiene un pago pendiente. Actualiza la tarjeta en "Administrar suscripción", o cancélala allí para pagar de otra forma.');
+    }
+    throw new AppError('CONFLICT', 'Ya tienes una suscripción con tarjeta. Cambia de plan o cancélala desde "Administrar suscripción".');
   }
 
   async function startTrial(c: Queryable, orgId: string, plan: PaidPlan) {
@@ -95,8 +125,15 @@ export function createBillingService(db: Db, clock: Clock, cfg: BillingConfig) {
     const p = (await db.pool.query(`SELECT * FROM payments WHERE reference = $1 AND provider = 'wompi'`, [String(t?.reference ?? '')])).rows[0];
     if (!p || (expectedOrg && p.org_id !== expectedOrg)) return null;
     if (t.status === 'APPROVED') {
-      if (t.amount_in_cents !== p.amount_cop * 100 || t.currency !== 'COP') {
-        throw new AppError('BAD_REQUEST', 'El monto pagado no coincide con el del plan.');
+      if (t.amount_in_cents !== p.amount_cop * 100 || t.currency !== p.currency) {
+        // Queda registrado para el super admin (una sola vez aunque la pasarela insista) y el plan no se activa.
+        await recordBillingChange(db.pool, {
+          orgId: p.org_id, actorKind: 'pasarela', actorName: 'Wompi', action: 'incidencia_monto',
+          before: { reference: p.reference, amountCop: p.amount_cop, currency: p.currency },
+          after: { transaction: String(t.id), amountInCents: t.amount_in_cents, currency: t.currency },
+          dedupeKey: `wompi-monto:${t.id}`, at: clock.now(),
+        });
+        throw new AppError('BAD_REQUEST', 'El monto pagado no coincide con el del plan.', { incident: true });
       }
       await db.tx((c) => approve(c, p.reference, String(t.id)));
     } else if (['DECLINED', 'ERROR', 'VOIDED'].includes(t.status)) {
@@ -156,13 +193,8 @@ export function createBillingService(db: Db, clock: Clock, cfg: BillingConfig) {
       await expirePlans(db.pool, clock.now(), orgId);
       const org = (await db.pool.query('SELECT * FROM organizations WHERE id = $1', [orgId])).rows[0];
       const email = (await db.pool.query('SELECT email FROM users WHERE id = $1', [userId])).rows[0]?.email as string;
-      const used = await countAssets(db.pool, orgId);
-      if (used > PLAN_ASSET_LIMITS[input.plan]) {
-        throw new AppError('PLAN_LIMIT', `Tienes ${used} activos y el plan ${PLAN_LABEL[input.plan]} permite ${PLAN_ASSET_LIMITS[input.plan]}.`);
-      }
-      if (org.stripe_subscription_id) {
-        throw new AppError('CONFLICT', 'Ya tienes una suscripción con tarjeta. Cambia de plan o cancélala desde "Administrar suscripción".');
-      }
+      await assertFits(orgId, input.plan);
+      await assertNoLiveCardSubscription(org);
 
       if (input.provider === 'stripe') {
         // Lo que ya estaba pagado se respeta: Stripe empieza a cobrar cuando termina (exige 48 h como mínimo).
@@ -227,10 +259,7 @@ export function createBillingService(db: Db, clock: Clock, cfg: BillingConfig) {
     async changeStripePlan(orgId: string, plan: PaidPlan) {
       const org = (await db.pool.query('SELECT * FROM organizations WHERE id = $1', [orgId])).rows[0];
       if (!stripe || !org.stripe_subscription_id) throw new AppError('CONFLICT', 'No tienes una suscripción con tarjeta.');
-      const used = await countAssets(db.pool, orgId);
-      if (used > PLAN_ASSET_LIMITS[plan]) {
-        throw new AppError('PLAN_LIMIT', `Tienes ${used} activos y el plan ${PLAN_LABEL[plan]} permite ${PLAN_ASSET_LIMITS[plan]}.`);
-      }
+      await assertFits(orgId, plan);
       const sub = await stripe.getSubscription(org.stripe_subscription_id);
       const item = sub.items.data[0];
       const product = typeof item.price.product === 'string' ? item.price.product : item.price.product.id;
@@ -272,7 +301,13 @@ export function createBillingService(db: Db, clock: Clock, cfg: BillingConfig) {
       if (!verifyWompiEvent(event, cfg.wompi.eventsSecret)) throw new AppError('BAD_REQUEST', 'Firma inválida.');
       if (event.event !== 'transaction.updated') return;
       // La firma solo cubre algunos campos: la transacción completa se lee de Wompi.
-      await applyWompi(await wompi.getTransaction(String(event.data.transaction.id)));
+      try {
+        await applyWompi(await wompi.getTransaction(String(event.data.transaction.id)));
+      } catch (e) {
+        // Un monto que no coincide ya quedó como incidencia: se responde bien para que Wompi no reintente sin fin.
+        if (e instanceof AppError && e.details?.incident) return;
+        throw e;
+      }
     },
   };
 }

@@ -23,7 +23,7 @@ Kustodia resuelve lo mismo en todos: **entregar, recibir y rendir cuentas en dos
 4. [Primeras cuentas](#primeras-cuentas)
 5. [Pruebas y calidad](#pruebas-y-calidad)
 6. [Solución de problemas](#solución-de-problemas)
-7. [Despliegue en AWS](#despliegue-en-aws)
+7. [Despliegue en Hostinger](#despliegue-en-hostinger)
 8. [Cobro en línea](#cobro-en-línea)
 9. [Avisos](#avisos)
 10. [Funciones avanzadas](#funciones-avanzadas)
@@ -198,7 +198,7 @@ Entra en **http://localhost:3000/plataforma**. Si vuelves a correr el comando co
   ahí, en el login aparece **Ingresar con Face ID / huella**, sin correo ni clave. Usa WebAuthn (passkeys): la
   biometría nunca sale del teléfono y la API solo guarda una llave pública.
 - Face ID funciona en `localhost` y en sitios con **HTTPS**. En producción define `WEBAUTHN_RP_ID` y `WEBAUTHN_ORIGIN`
-  con el dominio de Amplify; si cambias de dominio, cada usuario debe volver a activarlo.
+  con el dominio del sitio; si cambias de dominio, cada usuario debe volver a activarlo.
 
 ### Instalar como app
 
@@ -236,68 +236,82 @@ tipos, ejecuta las pruebas, compila la API y la web, busca claves filtradas con 
 | `Unsupported URL Type "workspace:"` | Versión vieja del repo. | Actualiza el repo y corre `npm install`. |
 | Puerto 3000 o 4000 ocupado | Otro proceso lo usa. | Ciérralo o cambia `API_PORT`. |
 
-## Despliegue en AWS
+## Despliegue en Hostinger
+
+Kustodia corre como **un solo sitio Node.js** en un plan de hosting compartido (Business o superior, sin VPS).
+El mismo proceso sirve la API y la web, y usa la base MySQL (MariaDB) del plan.
 
 ```text
- Navegador ──▶ AWS Amplify (web estática)
-                   │  rewrite /api/*
-                   ▼
-              AWS App Runner (API en contenedor) ──▶ Amazon RDS (PostgreSQL 16)
+ Navegador ──▶ kustodia.tudominio.com (sitio Node.js)
+                   ├─ /api/*  → API (Fastify)
+                   └─ el resto → web (React) ──▶ MySQL del plan (127.0.0.1:3306)
+ Cron de Hostinger (cada 5 min) ──▶ POST /api/v1/internal/jobs
 ```
 
-### 1. Base de datos en Amazon RDS
+Instalación en vivo: **https://kustodia.dunamis.host**.
 
-1. Crea una instancia **PostgreSQL 16** en RDS.
-2. Anota el endpoint, el usuario y la clave. Tu `DATABASE_URL` será
-   `postgres://USUARIO:Ccambiarclave@ENDPOINT:5432/kustodia`.
-3. Permite el acceso desde App Runner en el grupo de seguridad (o usa un conector VPC).
-
-### 2. API en AWS App Runner
-
-Construye la imagen para la arquitectura de AWS y súbela a Amazon ECR:
+### 1. Armar el paquete
 
 ```bash
-docker build --platform linux/amd64 -f apps/api/Dockerfile -t kustodia-api .
-docker tag kustodia-api:latest <CUENTA>.dkr.ecr.<REGION>.amazonaws.com/kustodia-api:latest
-docker push <CUENTA>.dkr.ecr.<REGION>.amazonaws.com/kustodia-api:latest
+node scripts/hostinger-paquete.mjs
 ```
 
-> [!NOTE]
-> En un Mac con chip Apple, `--platform linux/amd64` es obligatorio. Sin él, App Runner no puede arrancar la imagen.
+Deja en `deploy/hostinger/` la API compilada, la web, las migraciones y un `package.json` mínimo. La carpeta
+no se versiona. La entrada del sitio es `dist/start.cjs`, porque el servidor de Hostinger carga la app con
+`require()`.
 
-Crea el servicio en App Runner con esa imagen y esta configuración:
+### 2. Crear el sitio y la base
 
-| Ajuste | Valor |
+1. En hPanel crea el sitio (o subdominio) como **Node.js**, con Node 22.
+2. En **Bases de datos** crea una base MySQL y su usuario para ese sitio. Si la creas desde el asistente
+   del sitio, Hostinger agrega solo `DATABASE_URL` y las variables `DB_*`. Si no, agrega
+   `DATABASE_URL=mysql://USUARIO:CLAVE@127.0.0.1:3306/BASE`. Usa `127.0.0.1`, no `localhost`.
+
+### 3. Variables del sitio
+
+En **Node.js → Variables de entorno**:
+
+| Variable | Valor |
 |---|---|
-| Puerto | `4000` |
-| Health check | HTTP, ruta `/api/v1/health` |
-| Variables | `DATABASE_URL`, `API_JWT_SECRET`, `API_JWT_EXPIRES_IN`, `ALLOW_SIGNUP`, `API_PORT=4000`, `WEBAUTHN_RP_ID`, `WEBAUTHN_ORIGIN` y `APP_URL` (dominio de Amplify), más las de [cobro](#cobro-en-línea) y [avisos](#avisos) que uses |
+| `NODE_ENV` | `production` |
+| `WEB_DIST_DIR` | `web` (la API sirve la web) |
+| `MIGRATE_ON_START` | `true` (crea y actualiza las tablas al arrancar) |
+| `JOBS_IN_PROCESS` | `false` (el sitio duerme cuando no hay visitas; las tareas las corre el cron) |
+| `JOBS_TOKEN` | clave larga y aleatoria, al menos 32 caracteres |
+| `API_JWT_SECRET` | clave larga y aleatoria, al menos 32 caracteres |
+| `APP_URL`, `WEBAUTHN_ORIGIN` | `https://kustodia.tudominio.com` |
+| `WEBAUTHN_RP_ID` | `kustodia.tudominio.com` |
+| `ALLOW_SIGNUP`, `DYNAMIC_CODE` | `true` o `false` |
 
-Al arrancar, la API aplica las migraciones sola. Para crear el super admin en AWS, ejecuta
-`node dist/createSuperadmin.js` con las variables `SUPERADMIN_*` y la `DATABASE_URL` de RDS.
+Más las de [cobro](#cobro-en-línea) y [avisos](#avisos) que uses. Genera las claves con `openssl rand -hex 32`.
+No las guardes en el repositorio.
 
-### 3. Web en AWS Amplify
+### 4. Subir
 
-1. Conecta el repositorio de GitHub en Amplify.
-2. En **Build settings** usa estos valores. Si dejas el `amplify.yml` del repo, Amplify toma de ahí la
-   configuración (modo monorepo con `AMPLIFY_MONOREPO_APP_ROOT=apps/web`) y el resultado es el mismo:
+Sube el contenido de `deploy/hostinger/` (desde hPanel o con el CLI de Hostinger). Hostinger corre
+`npm install` y arranca `dist/start.cjs`. La primera vez el arranque tarda unos segundos más, mientras crea
+las tablas.
 
-   | Ajuste | Valor |
-   |---|---|
-   | Carpeta raíz | `./` |
-   | Instalar | `npm ci` |
-   | Build | `npm run build -w apps/web` |
-   | Carpeta de salida | `apps/web/dist` |
+### 5. Cron de tareas
 
-3. En **Rewrites and redirects** agrega estas reglas, en este orden:
+En **Avanzado → Cron jobs**, cada 5 minutos:
 
-   | Origen | Destino | Tipo |
-   |---|---|---|
-   | `/api/<*>` | `https://TU-API.awsapprunner.com/api/<*>` | `200 (Rewrite)` |
-   | `</^[^.]+$\|\.(?!(css\|gif\|ico\|jpg\|js\|png\|txt\|svg\|woff\|woff2\|ttf\|map\|json\|webmanifest)$)([^.]+$)/>` | `/index.html` | `200 (Rewrite)` |
+```bash
+curl -fsS -m 100 -X POST -H 'x-jobs-token: TU_JOBS_TOKEN' https://kustodia.tudominio.com/api/v1/internal/jobs
+```
 
-   La primera envía las llamadas de la web a la API, sin tocar CORS. La segunda deja que React maneje rutas
-   como `/plataforma`.
+Corre el vencimiento de planes, los avisos, los webhooks y la limpieza de fotos y posiciones. Sin la clave
+responde 401.
+
+### 6. Super admin
+
+Desde tu equipo, con acceso remoto a la base activado en hPanel (**Bases de datos → MySQL remoto**):
+
+```bash
+DATABASE_URL=mysql://USUARIO:CLAVE@srvNNNN.hstgr.io:3306/BASE SUPERADMIN_EMAIL=... SUPERADMIN_PASSWORD=... SUPERADMIN_NAME=... npm run superadmin -w @kustodia/api
+```
+
+Desactiva el acceso remoto al terminar.
 
 ### Pasar datos de una instalación vieja con Postgres
 
@@ -319,8 +333,8 @@ La API usa dos redes: `kustodia_internal`, donde está la base, y `salida`, que 
 webhooks).
 
 > [!NOTE]
-> La API corre tareas cada minuto: vence planes, envía avisos y entrega webhooks. En un servicio que se duerme sin
-> tráfico, como App Runner con la CPU pausada, esas tareas se atrasan hasta la siguiente petición.
+> La API corre tareas cada minuto: vence planes, envía avisos y entrega webhooks. En un hosting que duerme la app sin
+> tráfico, como Hostinger, apágalas con `JOBS_IN_PROCESS=false` y córrelas con el [cron de tareas](#5-cron-de-tareas).
 
 ## Cobro en línea
 
@@ -414,7 +428,7 @@ En **Ajustes → Tu marca**: nombre, logo (PNG, JPG o WebP) y color. El color de
 en la app, el portal y el kiosco.
 
 **Dominio propio:** el super admin lo asigna en la consola de la plataforma. Antes hay que apuntar el dominio al servidor
-de la web y ponerle certificado (en Amplify, **Dominios personalizados**). Con dominio propio la pantalla de entrada sale con
+de la web y ponerle certificado (en Hostinger, agregando el dominio al sitio Node.js). Con dominio propio la pantalla de entrada sale con
 la marca de la organización.
 
 ### Datos personales (Habeas Data)
@@ -520,3 +534,14 @@ Todas las rutas cuelgan de `/api/v1`.
 - Los webhooks no pueden apuntar a la red interna ni siguen redirecciones.
 - La copia para trabajar sin conexión solo lleva códigos y nombres, y se borra al salir.
 - Ningún secreto va en el código: todo sale del `.env`, y la CI busca secretos con gitleaks.
+- Cada usuario puede cerrar su sesión en todos sus equipos (Ajustes → Sesiones), y el dueño o un administrador puede cerrar
+  las de alguien del equipo. El super admin también puede cerrar las suyas.
+- La web se sirve con una política de contenido (CSP) que solo deja correr scripts del propio sitio.
+- Los cambios comerciales que hace el super admin (plan, límites, excepciones, suspensión) piden motivo y quedan en un
+  registro comercial con el antes y el después.
+
+## Documentación técnica
+
+- [Arquitectura](docs/arquitectura.md)
+- [Planes y capacidades (entitlements)](docs/planes-y-entitlements.md)
+- [Definiciones de métricas](docs/metricas.md)

@@ -36,13 +36,13 @@ describe('marca blanca', () => {
     const admin = (await t.pool.query(`INSERT INTO platform_admins (email, name, password_hash) VALUES ('s@k.co', 'S', 'x') RETURNING id`)).rows[0].id;
     const tk = t.app.jwt.sign({ sub: admin, orgId: '', role: 'owner', name: 'S', kind: 'platform' });
     const org = (await t.call('GET', '/platform/organizations', tk)).body[0].id;
-    expect((await t.call('PATCH', `/platform/organizations/${org}`, tk, { customDomain: 'https://x.co/a' })).status).toBe(400);
-    expect((await t.call('PATCH', `/platform/organizations/${org}`, tk, { customDomain: 'Prestamos.Demo.co' })).body.customDomain).toBe('prestamos.demo.co');
+    expect((await t.call('PATCH', `/platform/organizations/${org}`, tk, { customDomain: 'https://x.co/a', reason: 'Prueba de dominio' })).status).toBe(400);
+    expect((await t.call('PATCH', `/platform/organizations/${org}`, tk, { customDomain: 'Prestamos.Demo.co', reason: 'Dominio propio contratado' })).body.customDomain).toBe('prestamos.demo.co');
     expect((await t.call('GET', '/branding', undefined, undefined, { host: 'prestamos.demo.co' })).body.name).toBe('Presta Fácil');
     expect((await t.call('GET', '/portal/settings', owner)).body.url).toBe(`https://prestamos.demo.co/portal/${slug}`);
-    await t.call('PATCH', `/platform/organizations/${org}`, tk, { isActive: true });
+    await t.call('PATCH', `/platform/organizations/${org}`, tk, { isActive: true, reason: 'Reactivación' });
     expect((await t.call('GET', '/portal/settings', owner)).body.url).toContain('prestamos.demo.co'); // lo que no viene no cambia
-    expect((await t.call('PATCH', `/platform/organizations/${org}`, tk, { customDomain: '' })).body.customDomain).toBeNull();
+    expect((await t.call('PATCH', `/platform/organizations/${org}`, tk, { customDomain: '', reason: 'Quitar dominio' })).body.customDomain).toBeNull();
   });
 });
 

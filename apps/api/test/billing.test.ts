@@ -20,8 +20,14 @@ const fakeFetch = (async (url: string, init: RequestInit = {}) => {
   let data: any;
   if (hostname === 'sandbox.wompi.co') data = wompiTx.has(id) ? { data: wompiTx.get(id) } : null;
   else if (init.method === 'POST') {
-    stripeCalls.push({ path: pathname, body: new URLSearchParams(String(init.body)) });
-    data = { id: 'x', url: 'https://checkout.stripe.test/sesion' };
+    const body = new URLSearchParams(String(init.body));
+    stripeCalls.push({ path: pathname, body });
+    // Cambio de plan: Stripe guarda la metadata nueva en la suscripción
+    if (pathname.startsWith('/v1/subscriptions/') && stripeSubs.has(id)) {
+      const sub = stripeSubs.get(id);
+      stripeSubs.set(id, { ...sub, metadata: { ...sub.metadata, plan: body.get('metadata[plan]') ?? sub.metadata.plan } });
+      data = stripeSubs.get(id);
+    } else data = { id: 'x', url: 'https://checkout.stripe.test/sesion' };
   } else data = pathname.includes('/subscriptions/') ? stripeSubs.get(id) : stripeSessions.get(id);
   return new Response(JSON.stringify(data ?? { error: { message: 'no existe' } }), { status: data ? 200 : 404 });
 }) as unknown as typeof fetch;
@@ -203,5 +209,89 @@ describe('configuración', () => {
     expect(c.stripe).toBeUndefined();
     expect(c.prices).toMatchObject({ basico: 49000, pro: 200000 });
     expect(() => billingConfig(loadConfig({ ...base, BILLING_SIMULATED: 'true', WOMPI_PUBLIC_KEY: 'pub_prod_x', WOMPI_INTEGRITY_SECRET: 'y' }))).toThrow(/simul/i);
+  });
+});
+
+describe('cambios de plan y casos difíciles', () => {
+  const end = () => Math.floor(clock.now().getTime() / 1000) + 30 * 86_400;
+  const subscribe = async (name: string, plan: string, subId: string) => {
+    const r = await registerOrg(t, name);
+    const sub = { id: subId, status: 'active', customer: `cus_${subId}`, metadata: { org_id: r.org.id, plan }, items: { data: [{ id: `si_${subId}`, price: { product: 'prod_k' }, current_period_end: end() }] } };
+    stripeSubs.set(subId, sub);
+    await stripeEvent('customer.subscription.created', { id: subId });
+    return r;
+  };
+
+  it('Stripe: subir y bajar de plan cobra o abona la diferencia en Stripe', async () => {
+    const { token } = await subscribe('Cambia SAS', 'basico', 'sub_cambia');
+    expect((await me(token)).plan).toBe('basico');
+    const up = await t.call('POST', '/billing/change-plan', token, { plan: 'pro' });
+    expect(up.status).toBe(200);
+    const sent = stripeCalls.at(-1)!;
+    expect(sent.path).toBe('/v1/subscriptions/sub_cambia');
+    expect(sent.body.get('items[0][price_data][unit_amount]')).toBe('14900000');
+    expect(sent.body.get('proration_behavior')).toBe('always_invoice');
+    expect(sent.body.get('payment_behavior')).toBe('error_if_incomplete');
+    expect(up.body.org).toMatchObject({ plan: 'pro', assetLimit: 5000, billing: { provider: 'stripe', status: 'activa' } });
+    const down = await t.call('POST', '/billing/change-plan', token, { plan: 'basico' });
+    expect(down.body.org).toMatchObject({ plan: 'basico', assetLimit: 500 });
+  });
+
+  it('no deja pasar a un plan donde no caben los activos que ya hay', async () => {
+    const { token, org } = await subscribe('Grande SAS', 'pro', 'sub_grande');
+    await t.pool.query(`INSERT INTO assets (org_id, code, name) SELECT $1, CONCAT('G', seq), 'Activo' FROM seq_1_to_501`, [org.id]);
+    const r = await t.call('POST', '/billing/change-plan', token, { plan: 'basico' });
+    expect(r.status).toBe(402);
+    expect(r.body.message).toMatch(/501 activos/);
+    expect((await me(token)).plan).toBe('pro');
+  });
+
+  it('el tiempo pagado se convierte por precio al cambiar de plan con pago anticipado', async () => {
+    const { token } = await registerOrg(t, 'Credito SA');
+    await t.call('POST', '/billing/checkout', token, { plan: 'pro', provider: 'simulado' });
+    const proDays = days((await me(token)).billing.until);
+    await t.call('POST', '/billing/checkout', token, { plan: 'basico', provider: 'simulado' });
+    // Lo que quedaba de Pro vale 149.000/49.000 veces más días de Básico, más el mes comprado
+    const expected = proDays * (149000 / 49000) + 28;
+    expect(days((await me(token)).billing.until)).toBeGreaterThan(expected);
+  });
+
+  it('el tiempo pagado por adelantado pasa a Stripe como días sin cobro', async () => {
+    const { token } = await registerOrg(t, 'Pasa a tarjeta');
+    await t.call('POST', '/billing/checkout', token, { plan: 'basico', provider: 'simulado' });
+    await t.call('POST', '/billing/checkout', token, { plan: 'pro', provider: 'stripe' });
+    const trialEnd = Number(stripeCalls.at(-1)!.body.get('subscription_data[trial_end]'));
+    const credit = (trialEnd * 1000 - clock.now().getTime()) / 86_400_000;
+    expect(credit).toBeGreaterThan(8); // ~30 días de Básico = ~10 días de Pro
+    expect(credit).toBeLessThan(11);
+  });
+
+  it('una tarjeta atrasada pide resolverla en Stripe; una ya cancelada se libera para pagar de otra forma', async () => {
+    const { token, org } = await subscribe('Atrasada SAS', 'pro', 'sub_atrasada');
+    stripeSubs.set('sub_atrasada', { ...stripeSubs.get('sub_atrasada'), status: 'past_due' });
+    const late = await t.call('POST', '/billing/checkout', token, { plan: 'pro', provider: 'wompi' });
+    expect(late.status).toBe(409);
+    expect(late.body.message).toMatch(/pago pendiente/);
+
+    stripeSubs.set('sub_atrasada', { ...stripeSubs.get('sub_atrasada'), status: 'canceled' });
+    const ok = await t.call('POST', '/billing/checkout', token, { plan: 'pro', provider: 'wompi' });
+    expect(ok.status).toBe(200);
+    expect((await t.pool.query('SELECT stripe_subscription_id FROM organizations WHERE id = $1', [org.id])).rows[0].stripe_subscription_id).toBeNull();
+    const logged = await t.pool.query(`SELECT action FROM billing_changes WHERE org_id = $1`, [org.id]);
+    expect(logged.rows.map((r: any) => r.action)).toEqual(['suscripcion_liberada']);
+  });
+
+  it('un monto alterado queda como incidencia una sola vez y Wompi no reintenta sin fin', async () => {
+    const { token, org } = await registerOrg(t, 'Incidencia SA');
+    const url = (await t.call('POST', '/billing/checkout', token, { plan: 'basico', provider: 'wompi' })).body.url;
+    const tx = { id: 'tx-mal', status: 'APPROVED', amount_in_cents: 500, currency: 'COP', reference: new URL(url).searchParams.get('reference') };
+    wompiTx.set('tx-mal', tx);
+    expect((await t.call('POST', '/billing/webhooks/wompi', undefined, wompiEvent(tx))).status).toBe(200);
+    expect((await t.call('POST', '/billing/webhooks/wompi', undefined, wompiEvent(tx))).status).toBe(200);
+    expect((await t.call('POST', '/billing/confirm', token, { provider: 'wompi', id: 'tx-mal' })).status).toBe(400);
+    const rows = (await t.pool.query(`SELECT action, actor_kind, new_values FROM billing_changes WHERE org_id = $1`, [org.id])).rows;
+    expect(rows).toHaveLength(1);
+    expect(rows[0]).toMatchObject({ action: 'incidencia_monto', actor_kind: 'pasarela', new_values: { transaction: 'tx-mal', amountInCents: 500 } });
+    expect((await me(token)).plan).toBe('gratis');
   });
 });

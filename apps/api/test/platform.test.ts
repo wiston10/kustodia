@@ -27,7 +27,9 @@ describe('super admin de la plataforma', () => {
     expect(list.body.map((o: any) => o.name)).toEqual(expect.arrayContaining(['Hospital Sur', 'Cowork Centro']));
     expect(list.body.find((o: any) => o.name === 'Hospital Sur')).toMatchObject({ users: 1, ownerEmail: a.email, isActive: true });
 
-    const up = await t.call('PATCH', `/platform/organizations/${a.org.id}`, root, { plan: 'pro', assetLimit: 500, isActive: false });
+    // Todo cambio manual exige motivo
+    expect((await t.call('PATCH', `/platform/organizations/${a.org.id}`, root, { isActive: false })).status).toBe(400);
+    const up = await t.call('PATCH', `/platform/organizations/${a.org.id}`, root, { plan: 'pro', assetLimit: 500, isActive: false, reason: 'Piloto acordado con ventas' });
     expect(up.body).toMatchObject({ plan: 'pro', assetLimit: 500, isActive: false });
 
     // La organización suspendida pierde acceso de inmediato y no puede volver a entrar

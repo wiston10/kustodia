@@ -134,7 +134,7 @@ export async function passkeyRoutes(app: FastifyInstance, opts: { db: Db; webaut
     const org = (await db.pool.query('SELECT * FROM organizations WHERE id = $1', [user.org_id])).rows[0];
     if (!user.is_active) throw new AppError('UNAUTHORIZED', 'Usuario inactivo.');
     if (!org.is_active) throw new AppError('FORBIDDEN', 'Tu organización está suspendida. Contacta al soporte de Kustodia.');
-    const claims: TokenClaims = { sub: user.id, orgId: user.org_id, role: user.role, name: user.name };
+    const claims: TokenClaims = { sub: user.id, orgId: user.org_id, role: user.role, name: user.name, tv: user.token_version };
     return { token: app.jwt.sign(claims), user: toUser(user), org: toOrg(org) };
   });
 }

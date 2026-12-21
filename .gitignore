@@ -19,3 +19,6 @@ coverage/
 Thumbs.db
 .vscode/
 .idea/
+
+# Paquete para Hostinger (scripts/hostinger-paquete.mjs)
+deploy/

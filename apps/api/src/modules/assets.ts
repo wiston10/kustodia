@@ -10,7 +10,7 @@ import { ctxOf, idParam, optText, paging } from './context';
 import { addEvent } from './events';
 import { PHOTO } from './loans';
 import { resolveSite } from './sites';
-import { assertAssetCapacity } from './planService';
+import { assertAssetCapacity } from './entitlements';
 import { LOAN_SELECT, toAsset, toLoan, toMaintenance, toReservation } from './mappers';
 
 const CONDITION = z.enum(['bueno', 'regular', 'danado']);

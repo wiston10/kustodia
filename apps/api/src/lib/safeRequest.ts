@@ -24,15 +24,21 @@ export function isPublicIp(ip: string): boolean {
 
 const PRIVATE = 'La dirección apunta a una red privada.';
 
-/** La revisión va en la resolución que usa la conexión: así no se puede cambiar el DNS entre revisar y conectar. */
-const lookup: net.LookupFunction = (hostname, options, cb) => {
-  dns.lookup(hostname, { ...options, all: true }, (err, addresses) => {
-    if (err) return cb(err, '', 4);
-    if (!addresses.length || addresses.some((a) => !isPublicIp(a.address))) return cb(new Error(PRIVATE), '', 4);
-    if ((options as { all?: boolean }).all) return (cb as any)(null, addresses);
-    cb(null, addresses[0].address, addresses[0].family);
-  });
-};
+/**
+ * La revisión va en la resolución que usa la conexión: así no se puede cambiar el DNS entre revisar y conectar.
+ * `resolve` se puede cambiar en las pruebas para no depender del DNS de la máquina.
+ */
+export function guardedLookup(resolve: typeof dns.lookup = dns.lookup): net.LookupFunction {
+  return (hostname, options, cb) => {
+    resolve(hostname, { ...options, all: true }, (err, addresses) => {
+      if (err) return cb(err, '', 4);
+      if (!addresses.length || addresses.some((a) => !isPublicIp(a.address))) return cb(new Error(PRIVATE), '', 4);
+      if ((options as { all?: boolean }).all) return (cb as any)(null, addresses);
+      cb(null, addresses[0].address, addresses[0].family);
+    });
+  };
+}
+const lookup = guardedLookup();
 
 export function checkUrl(raw: string, allowPrivate: boolean): string | null {
   let url: URL;

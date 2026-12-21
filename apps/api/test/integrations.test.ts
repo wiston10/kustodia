@@ -2,7 +2,7 @@ import { createHmac } from 'node:crypto';
 import http from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
-import { checkUrl, isPublicIp, safePost } from '../src/lib/safeRequest';
+import { checkUrl, guardedLookup, isPublicIp, safePost } from '../src/lib/safeRequest';
 import { registerOrg, setupTestApp, testClock, type TestApp } from './helpers';
 
 const clock = testClock();
@@ -175,7 +175,17 @@ describe('protección de la red interna', () => {
     for (const u of ['http://ejemplo.com', 'https://127.0.0.1/x', 'https://2130706433/', 'https://0x7f.1/', 'https://[::1]/', 'https://[::ffff:127.0.0.1]/', 'https://localhost', 'https://api:4000', 'https://a:b@ejemplo.com', 'ftp://ejemplo.com', 'nada'])
       expect([u, checkUrl(u, false)]).not.toEqual([u, null]);
     expect(checkUrl('https://ejemplo.com/hook', false)).toBeNull();
-    // Un dominio que resuelve a la propia máquina: lo frena la resolución de DNS, no el texto
-    await expect(safePost('https://localhost./', '{}', {}, { allowPrivate: false })).rejects.toThrow(/red privada/);
+    await expect(safePost('https://127.0.0.1/', '{}', {}, { allowPrivate: false })).rejects.toThrow(/red privada/);
+  });
+  it('frena un dominio público que resuelve a una red privada', async () => {
+    // Resolución simulada: la prueba no depende del DNS de la máquina donde corre
+    const fake = (answer: string) =>
+      guardedLookup(((_host: string, _opts: unknown, cb: (e: Error | null, a: { address: string; family: number }[]) => void) =>
+        cb(null, [{ address: answer, family: answer.includes(':') ? 6 : 4 }])) as unknown as typeof import('node:dns').lookup);
+    const run = (l: ReturnType<typeof guardedLookup>) =>
+      new Promise<string>((resolve) => l('hook.ejemplo.com', {}, (err, address) => resolve(err ? err.message : String(address))));
+    expect(await run(fake('127.0.0.1'))).toMatch(/red privada/);
+    expect(await run(fake('::1'))).toMatch(/red privada/);
+    expect(await run(fake('8.8.8.8'))).toBe('8.8.8.8');
   });
 });

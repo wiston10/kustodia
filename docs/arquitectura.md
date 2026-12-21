@@ -1,0 +1,45 @@
+# Arquitectura de Kustodia
+
+Kustodia es un monolito modular: una API (Fastify) y una web (React) en el mismo repositorio, con una base MariaDB/MySQL.
+No hay microservicios; cada dominio es un módulo dentro de la API.
+
+## Piezas
+
+| Pieza | Dónde | Notas |
+| --- | --- | --- |
+| API REST | `apps/api/src/app.ts`, módulos en `apps/api/src/modules/` | Todo bajo `/api/v1`. OpenAPI en `/api/v1/openapi.json`. |
+| Base de datos | `db/migrations/*.sql`, migrador en `apps/api/src/db/migrate.ts` | MariaDB 10.11. Migraciones solo hacia adelante y aditivas; cada archivo dice cómo deshacerlo. |
+| Capa SQL | `apps/api/src/db/db.ts` | El SQL se escribe con `$1…$n` y se traduce a `?`. Emula `UPDATE … RETURNING`. Conexión con `ANSI_QUOTES`. |
+| Tareas periódicas | `apps/api/src/jobs.ts` | Vencimiento de planes, excepciones vencidas, avisos, webhooks y purgas. Candado `GET_LOCK` para correr una sola a la vez. En Hostinger las dispara un cron (`POST /api/v1/internal/jobs`). |
+| Web | `apps/web/src` | React 19 + Vite + Tailwind 4. PWA con cola sin conexión para el escáner (`lib/offlineQueue.ts`). |
+| Compartido | `packages/shared/src` | Tipos, reglas puras, planes y capacidades. Lo usan la API y la web. |
+| App móvil | `mobile/` | Envoltorio Capacitor de la web. |
+
+## Multi-organización
+
+- Cada tabla de negocio lleva `org_id`. La API toma la organización **siempre** del token (`req.user.orgId`), nunca del cuerpo.
+- `apps/api/src/plugins/auth.ts` vuelve a leer en cada petición el rol, si el usuario y la organización están activos, y la
+  versión de sesiones (`token_version`). Desactivar a alguien o cerrar sus sesiones corta el acceso al instante.
+- Roles: `owner`, `admin`, `operador`, `consulta` (`ROLES.manage / operate / read`). Llaves de API con alcance que nunca supera
+  el rol de quien las creó. Super admin con su propia sesión (`kind: 'platform'`).
+
+## Capacidades comerciales (entitlements)
+
+- Definición por plan: `packages/shared/src/entitlements.ts` (`PLAN_ENTITLEMENTS`). Es el único lugar con límites y secciones.
+- Servicio: `apps/api/src/modules/entitlements.ts` — `getOrganizationEntitlements`, `hasFeature`, `canAccessModule`,
+  `checkUsageLimit`, `getOrganizationUsage`, `assertAssetCapacity` y el `preHandler` `app.requireFeature('…')`.
+- Excepciones por organización: tabla `org_entitlement_overrides` (motivo, vigencia, quién; se revocan, no se borran).
+- `organizations.asset_limit` es una copia del límite efectivo (`syncAssetLimits` en `planService.ts`).
+- Ver `docs/planes-y-entitlements.md`.
+
+## Seguridad web
+
+- La web se sirve con la política `WEB_CSP` (`apps/api/src/lib/webSecurity.ts`). La misma está en `apps/web/nginx.conf`;
+  una prueba (`apps/api/test/hosting.test.ts`) falla si difieren.
+- Webhooks salientes protegidos contra SSRF (`apps/api/src/lib/safeRequest.ts`).
+- Auditoría automática de toda escritura (`apps/api/src/modules/audit.ts`) y registro comercial (`billing_changes`).
+
+## Pruebas
+
+- `npm test` corre shared, web y API. La API usa una base MariaDB real por archivo de pruebas (`TEST_DATABASE_URL`).
+- CI: `.github/workflows/ci.yml` con MariaDB 10.11.

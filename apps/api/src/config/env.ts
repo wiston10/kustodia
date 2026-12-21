@@ -13,8 +13,16 @@ const optional = z.string().trim().min(1).optional();
 /** Variables de entorno de la API, validadas al arrancar. Ver .env.example en la raíz. */
 const schema = z.object({
   NODE_ENV: z.enum(['development', 'test', 'production']).default('development'),
-  API_PORT: z.coerce.number().int().positive().default(4000),
+  // Los hostings Node.js (Hostinger) dan el puerto en PORT
+  API_PORT: z.coerce.number().int().positive().default(Number(process.env.PORT) || 4000),
   API_HOST: z.string().default('0.0.0.0'),
+  /** Carpeta de la web compilada: la API la sirve (un solo sitio Node.js, como en Hostinger). */
+  WEB_DIST_DIR: optional,
+  /** Aplicar las migraciones al arrancar (en Docker lo hace el contenedor antes de arrancar). */
+  MIGRATE_ON_START: flag('false'),
+  /** Correr las tareas cada minuto dentro del proceso. Apágalo si las corre un cron con JOBS_TOKEN. */
+  JOBS_IN_PROCESS: flag('true'),
+  JOBS_TOKEN: z.string().min(32, 'JOBS_TOKEN debe tener al menos 32 caracteres').optional(),
   DATABASE_URL: z.string().url().refine((u) => /^(mysql|mariadb):\/\//.test(u), 'DATABASE_URL debe empezar con mysql://'),
   API_JWT_SECRET: z.string().min(32, 'API_JWT_SECRET debe tener al menos 32 caracteres'),
   API_JWT_EXPIRES_IN: z.string().default('12h'),

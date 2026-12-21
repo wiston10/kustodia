@@ -131,7 +131,7 @@ export async function authRoutes(
     opts.throttle.recordSuccess(key);
     const org = (await db.pool.query('SELECT * FROM organizations WHERE id = $1', [user.org_id])).rows[0];
     if (!org.is_active) throw new AppError('FORBIDDEN', 'Tu organización está suspendida. Contacta al soporte de Kustodia.');
-    const claims: TokenClaims = { sub: user.id, orgId: user.org_id, role: user.role, name: user.name };
+    const claims: TokenClaims = { sub: user.id, orgId: user.org_id, role: user.role, name: user.name, tv: user.token_version };
     return { token: app.jwt.sign(claims), user: toUser(user), org: toOrg(org) };
   });
 
@@ -140,5 +140,11 @@ export async function authRoutes(
     const user = (await db.pool.query('SELECT * FROM users WHERE id = $1', [req.user.sub])).rows[0];
     const org = (await db.pool.query('SELECT * FROM organizations WHERE id = $1', [req.user.orgId])).rows[0];
     return { user: toUser(user), org: toOrg(org) };
+  });
+
+  // Cierra todas las sesiones de esta cuenta, en todos los equipos (incluida esta).
+  app.post('/auth/logout-all', { preHandler: app.requireAuth() }, async (req) => {
+    await db.pool.query('UPDATE users SET token_version = token_version + 1 WHERE id = $1', [req.user.sub]);
+    return { ok: true };
   });
 }

@@ -9,6 +9,8 @@ import { ROLES } from '../plugins/auth';
 import { ctxOf, idParam } from './context';
 import { resolveSite } from './sites';
 import { toCategory, toOrg, toUser } from './mappers';
+import { checkUsageLimit } from './entitlements';
+import { systemClock, type Clock } from '../lib/clock';
 
 const policyPatch = z
   .object({
@@ -42,7 +44,7 @@ const categoryBody = z.object({
 });
 
 /** Organización, políticas, usuarios del equipo y categorías. */
-export async function organizationRoutes(app: FastifyInstance, { db, bcryptRounds }: { db: Db; bcryptRounds: number }) {
+export async function organizationRoutes(app: FastifyInstance, { db, bcryptRounds, clock = systemClock }: { db: Db; bcryptRounds: number; clock?: Clock }) {
   app.get('/organization', { preHandler: app.requireAuth(ROLES.read) }, async (req) => {
     const { rows } = await db.pool.query('SELECT * FROM organizations WHERE id = $1', [req.user.orgId]);
     return toOrg(rows[0]);
@@ -73,6 +75,7 @@ export async function organizationRoutes(app: FastifyInstance, { db, bcryptRound
     const err = passwordPolicyError(body.password);
     if (err) throw new AppError('BAD_REQUEST', err);
     const siteId = body.siteId ? await resolveSite(db.pool, ctxOf(req), body.siteId) : null;
+    await checkUsageLimit(db.pool, req.user.orgId, 'users', 1, clock.now());
     try {
       const { rows } = await db.pool.query(
         'INSERT INTO users (org_id, email, name, role, password_hash, site_id) VALUES ($1,$2,$3,$4,$5,$6) RETURNING *',
@@ -95,6 +98,8 @@ export async function organizationRoutes(app: FastifyInstance, { db, bcryptRound
     if (body.role === 'admin' && req.user.role !== 'owner') throw new AppError('FORBIDDEN', 'Solo el dueño puede nombrar administradores.');
     if (target.role === 'admin' && req.user.role !== 'owner') throw new AppError('FORBIDDEN', 'Solo el dueño puede modificar administradores.');
     if (body.siteId) await resolveSite(db.pool, ctxOf(req), body.siteId);
+    // Reactivar a alguien cuenta como un usuario más
+    if (body.isActive === true && !target.is_active) await checkUsageLimit(db.pool, req.user.orgId, 'users', 1, clock.now());
     const { rows } = await db.pool.query(
       `UPDATE users SET name = coalesce($3, name), role = coalesce($4, role), is_active = coalesce($5, is_active),
               site_id = CASE WHEN $6 THEN $7 ELSE site_id END
@@ -102,6 +107,19 @@ export async function organizationRoutes(app: FastifyInstance, { db, bcryptRound
       [id, req.user.orgId, body.name ?? null, body.role ?? null, body.isActive ?? null, body.siteId !== undefined, body.siteId ?? null]
     );
     return toUser(rows[0]);
+  });
+
+  // Cierra las sesiones abiertas de alguien del equipo (equipo perdido, salida de la persona). Mismas reglas que editarlo.
+  app.post('/users/:id/logout-all', { preHandler: app.requireAuth(ROLES.manage) }, async (req) => {
+    const { id } = idParam.parse(req.params);
+    const target = (await db.pool.query('SELECT * FROM users WHERE id = $1 AND org_id = $2', [id, req.user.orgId])).rows[0];
+    if (!target) throw new AppError('NOT_FOUND', 'Usuario no encontrado.');
+    if (target.role === 'owner' && target.id !== req.user.sub) throw new AppError('FORBIDDEN', 'No se pueden cerrar las sesiones del dueño.');
+    if (target.role === 'admin' && req.user.role !== 'owner' && target.id !== req.user.sub) {
+      throw new AppError('FORBIDDEN', 'Solo el dueño puede cerrar las sesiones de un administrador.');
+    }
+    await db.pool.query('UPDATE users SET token_version = token_version + 1 WHERE id = $1', [id]);
+    return { ok: true };
   });
 
   // --- Categorías

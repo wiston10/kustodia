@@ -9,6 +9,7 @@ export type ErrorCode =
   | 'LOAN_LIMIT'
   | 'RESERVED'
   | 'PLAN_LIMIT'
+  | 'PLAN_FEATURE'
   | 'APPROVAL_REQUIRED'
   | 'GATEWAY'
   | 'LOCKED';
@@ -17,6 +18,7 @@ const STATUS: Record<ErrorCode, number> = {
   BAD_REQUEST: 400,
   UNAUTHORIZED: 401,
   PLAN_LIMIT: 402,
+  PLAN_FEATURE: 402,
   FORBIDDEN: 403,
   NOT_FOUND: 404,
   CONFLICT: 409,

@@ -1,3 +1,6 @@
+import { createHash, timingSafeEqual } from 'node:crypto';
+import path from 'node:path';
+import fastifyStatic from '@fastify/static';
 import Fastify, { type FastifyServerOptions } from 'fastify';
 import cors from '@fastify/cors';
 import helmet from '@fastify/helmet';
@@ -6,6 +9,7 @@ import { ZodError } from 'zod';
 import { DEFAULT_PLAN_PRICES_COP } from '@kustodia/shared';
 import type { Db } from './db/db';
 import { AppError } from './lib/errors';
+import { WEB_CSP } from './lib/webSecurity';
 import { systemClock, type Clock } from './lib/clock';
 import { LoginThrottle } from './lib/loginThrottle';
 import authPlugin from './plugins/auth';
@@ -38,7 +42,8 @@ import { passkeyRoutes, type WebAuthnConfig } from './modules/passkeys';
 import { billingRoutes, createBillingService, type BillingConfig } from './modules/billing';
 import { createNotifier, notificationRoutes } from './modules/notifications';
 import { createMessenger, type Messenger } from './lib/messenger';
-import { expirePlans } from './modules/planService';
+import { expirePlans, syncAssetLimits } from './modules/planService';
+import { entitlementRoutes, registerFeatureGuard } from './modules/entitlements';
 import { createJobs, type Jobs } from './jobs';
 import { DynamicCodes } from './lib/challenges';
 
@@ -69,6 +74,10 @@ export interface AppDeps {
   /** Permitir webhooks a http y a redes privadas: solo desarrollo y pruebas. */
   webhooksAllowPrivate?: boolean;
   logger?: FastifyServerOptions['logger'];
+  /** Clave para POST /api/v1/internal/jobs: un cron externo corre las tareas (hostings que duermen la app). */
+  jobsToken?: string;
+  /** Carpeta con la web compilada (apps/web/dist): la API la sirve en el mismo dominio, sin Nginx. */
+  webDist?: string;
 }
 
 /** Construye la app sin abrir puertos: la usan el servidor y los tests. */
@@ -78,10 +87,12 @@ export async function buildApp(deps: AppDeps) {
   const db = deps.db;
   const bcryptRounds = deps.bcryptRounds ?? 11;
 
+  // La API responde JSON con la política estricta de helmet; las páginas de la web llevan WEB_CSP (ver abajo).
   await app.register(helmet);
   await app.register(cors, { origin: deps.corsOrigin ? deps.corsOrigin.split(',').map((s) => s.trim()) : false });
   await app.register(rateLimit, { global: false });
   await app.register(authPlugin, { secret: deps.jwtSecret, expiresIn: deps.jwtExpiresIn ?? '12h', db, keyAuth: createKeyAuth(db, clock) });
+  registerFeatureGuard(app, { db, clock });
 
   app.setErrorHandler((err, req, reply) => {
     if (err instanceof AppError) {
@@ -131,8 +142,9 @@ export async function buildApp(deps: AppDeps) {
       });
       await v1.register(authRoutes, { db, bcryptRounds, allowSignup, billing, clock, throttle, dynamicCodes });
       await v1.register(billingRoutes, { db, billing, clock, allowSignup });
+      await v1.register(entitlementRoutes, { db, clock });
       await v1.register(passkeyRoutes, { db, webauthn, clock });
-      await v1.register(organizationRoutes, { db, bcryptRounds });
+      await v1.register(organizationRoutes, { db, bcryptRounds, clock });
       await v1.register(assetRoutes, { db, clock });
       await v1.register(importRoutes, { db, clock });
       await v1.register(siteRoutes, { db, clock });
@@ -156,7 +168,7 @@ export async function buildApp(deps: AppDeps) {
       await v1.register(insightRoutes, { db, insights });
       await v1.register(assistantRoutes, { db, clock, insights, assistant: deps.assistant ?? { engine: null, dailyLimit: 100 } });
       await v1.register(auditRoutes, { db });
-      await v1.register(platformRoutes, { db, throttle, dynamicCodes });
+      await v1.register(platformRoutes, { db, throttle, dynamicCodes, clock });
     },
     { prefix: '/api/v1' }
   );
@@ -167,6 +179,7 @@ export async function buildApp(deps: AppDeps) {
       db,
       [
         { name: 'vencimiento de planes', run: () => expirePlans(db.pool, clock.now()) },
+        { name: 'excepciones comerciales vencidas', run: () => syncAssetLimits(db.pool, clock.now()) },
         { name: 'avisos', run: () => notifier.run() },
         { name: 'webhooks', run: () => sender.run() },
         { name: 'firmas y fotos antiguas', run: () => privacy.purgeImages() },
@@ -176,6 +189,38 @@ export async function buildApp(deps: AppDeps) {
     )
   );
   app.addHook('onClose', async () => app.jobs.stop());
+
+  if (deps.jobsToken) {
+    const expected = createHash('sha256').update(deps.jobsToken).digest();
+    app.post('/api/v1/internal/jobs', { config: { rateLimit: { max: 10, timeWindow: '1 minute' } } }, async (req, reply) => {
+      const given = createHash('sha256').update(String(req.headers['x-jobs-token'] ?? '')).digest();
+      if (!timingSafeEqual(given, expected)) return reply.code(401).send({ error: 'UNAUTHORIZED', message: 'Clave de tareas inválida.' });
+      await app.jobs.run();
+      return { ok: true };
+    });
+  }
+
+  if (deps.webDist) {
+    await app.register(fastifyStatic, {
+      root: deps.webDist,
+      wildcard: false,
+      setHeaders(res, file) {
+        res.header('Cache-Control', file.includes(`${path.sep}assets${path.sep}`) ? 'public, max-age=31536000, immutable' : 'no-cache');
+      },
+    });
+    app.addHook('onSend', async (req, reply) => {
+      if (req.url.startsWith('/api/')) return;
+      reply.header('Permissions-Policy', 'camera=(self), geolocation=(self)');
+      reply.header('Content-Security-Policy', WEB_CSP);
+    });
+    // Rutas de React (/entrar, /plataforma…): todo GET que no sea de la API ni un archivo devuelve index.html
+    app.setNotFoundHandler((req, reply) => {
+      if (req.method === 'GET' && !req.url.startsWith('/api/') && !path.extname(req.url.split('?')[0]!)) {
+        return reply.header('Cache-Control', 'no-cache').sendFile('index.html');
+      }
+      return reply.code(404).send({ error: 'NOT_FOUND', message: 'No existe.' });
+    });
+  }
 
   return app;
 }

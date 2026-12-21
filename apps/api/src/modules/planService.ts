@@ -1,37 +1,41 @@
-import { GRACE_DAYS, PLAN_ASSET_LIMITS } from '@kustodia/shared';
+import { GRACE_DAYS, PLAN_ENTITLEMENTS, PLAN_ORDER } from '@kustodia/shared';
 import type { Queryable } from '../db/db';
-import { AppError } from '../lib/errors';
 
 const DAY_MS = 86_400_000;
 
 /**
  * Devuelve al plan gratis las organizaciones con la prueba o el pago vencidos. Los activos que ya
  * existen se conservan: solo se impide crear más allá del límite. Sin orgId revisa todas.
+ * El límite de activos queda en el de Gratis, salvo una excepción vigente del super admin.
  */
 export async function expirePlans(q: Queryable, now: Date, orgId?: string): Promise<number> {
   const { rowCount } = await q.query(
     `UPDATE organizations
-        SET plan = 'gratis', asset_limit = $2, billing_status = 'ninguna', billing_provider = NULL, plan_until = NULL
+        SET plan = 'gratis', billing_status = 'ninguna', billing_provider = NULL, plan_until = NULL
       WHERE plan_until IS NOT NULL
-        AND CASE WHEN billing_status = 'activa' THEN plan_until <= $3 ELSE plan_until <= $1 END
-        AND ($4 IS NULL OR id = $4)`,
-    [now, PLAN_ASSET_LIMITS.gratis, new Date(now.getTime() - GRACE_DAYS * DAY_MS), orgId ?? null]
+        AND CASE WHEN billing_status = 'activa' THEN plan_until <= $2 ELSE plan_until <= $1 END
+        AND ($3 IS NULL OR id = $3)`,
+    [now, new Date(now.getTime() - GRACE_DAYS * DAY_MS), orgId ?? null]
   );
+  if (rowCount) await syncAssetLimits(q, now, orgId);
   return rowCount ?? 0;
 }
 
-/** Bloquea la organización y confirma que caben `adding` activos más. Llamar dentro de una transacción. */
-export async function assertAssetCapacity(c: Queryable, orgId: string, adding: number, now: Date) {
-  if (adding <= 0) return;
-  await expirePlans(c, now, orgId);
-  const org = (await c.query('SELECT asset_limit, plan FROM organizations WHERE id = $1 FOR UPDATE', [orgId])).rows[0];
-  const used = await countAssets(c, orgId);
-  if (used + adding > org.asset_limit) {
-    throw new AppError('PLAN_LIMIT', `Tu plan (${org.plan}) permite ${org.asset_limit} activos y ya tienes ${used}. Mejora el plan para agregar más.`, {
-      assetLimit: org.asset_limit,
-      used,
-    });
-  }
+/**
+ * Deja organizations.asset_limit igual al límite efectivo: la excepción vigente más reciente o el del plan.
+ * La columna es una copia que leen el panel, la consola y la web. Sin orgId, todas.
+ */
+export async function syncAssetLimits(q: Queryable, now: Date, orgId?: string) {
+  const byPlan = PLAN_ORDER.map((p) => `WHEN '${p}' THEN ${PLAN_ENTITLEMENTS[p].assetLimit}`).join(' ');
+  await q.query(
+    `UPDATE organizations o SET asset_limit = COALESCE(
+       (SELECT CAST(JSON_EXTRACT(x.value, '$') AS SIGNED) FROM org_entitlement_overrides x
+         WHERE x.org_id = o.id AND x.kind = 'asset_limit' AND x.revoked_at IS NULL AND (x.expires_at IS NULL OR x.expires_at > $1)
+         ORDER BY x.created_at DESC, x.id DESC LIMIT 1),
+       CASE o.plan ${byPlan} END)
+     WHERE ($2 IS NULL OR o.id = $2)`,
+    [now, orgId ?? null]
+  );
 }
 
 export async function countAssets(q: Queryable, orgId: string): Promise<number> {

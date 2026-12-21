@@ -3,6 +3,7 @@ export * from './policy';
 export * from './templates';
 export * from './qr';
 export * from './plans';
+export * from './entitlements';
 export * from './importing';
 export * from './notify';
 export * from './reports';

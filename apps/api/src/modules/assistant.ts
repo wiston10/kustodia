@@ -7,6 +7,7 @@ import type { Clock } from '../lib/clock';
 import { AppError } from '../lib/errors';
 import { ROLES } from '../plugins/auth';
 import type { InsightService } from './insights';
+import { getOrganizationEntitlements } from './entitlements';
 
 export interface AssistantConfig {
   engine: AssistantEngine | null;
@@ -17,11 +18,17 @@ export async function assistantRoutes(app: FastifyInstance, { db, clock, insight
   const dataFor = createAssistantData(db, clock, insights);
   const orgOf = async (id: string) => (await db.pool.query('SELECT name, timezone, assistant_enabled FROM organizations WHERE id = $1', [id])).rows[0];
   const dayOf = (tz: string) => new Intl.DateTimeFormat('en-CA', { timeZone: tz }).format(clock.now());
+  /** Tope diario: el del plan (o su excepción); si el plan no fija uno, el general de la instalación. */
+  const limitOf = async (orgId: string) => {
+    const { entitlements } = await getOrganizationEntitlements(db.pool, orgId, clock.now());
+    return { included: entitlements.enabledFeatures.includes('asistente'), dailyLimit: entitlements.usageLimits.assistantQuestionsPerDay ?? assistant.dailyLimit };
+  };
 
   app.get('/assistant', { preHandler: app.requireAuth(ROLES.operate) }, async (req) => {
     const o = await orgOf(req.user.orgId);
     const used = (await db.pool.query('SELECT questions FROM assistant_usage WHERE org_id = $1 AND day = $2', [req.user.orgId, dayOf(o.timezone)])).rows[0]?.questions ?? 0;
-    return { available: Boolean(assistant.engine), enabled: o.assistant_enabled, usedToday: used, dailyLimit: assistant.dailyLimit };
+    const { included, dailyLimit } = await limitOf(req.user.orgId);
+    return { available: Boolean(assistant.engine), enabled: o.assistant_enabled, usedToday: used, dailyLimit, included };
   });
 
   app.patch('/assistant', { preHandler: app.requireAuth(ROLES.manage) }, async (req) => {
@@ -30,7 +37,7 @@ export async function assistantRoutes(app: FastifyInstance, { db, clock, insight
     return { enabled };
   });
 
-  app.post('/assistant/ask', { preHandler: app.requireAuth(ROLES.operate), config: { rateLimit: { max: 15, timeWindow: '1 minute' } } }, async (req) => {
+  app.post('/assistant/ask', { preHandler: [app.requireAuth(ROLES.operate), app.requireFeature('asistente')], config: { rateLimit: { max: 15, timeWindow: '1 minute' } } }, async (req) => {
     const { turns } = z
       .object({ turns: z.array(z.object({ role: z.enum(['user', 'assistant']), text: z.string().trim().min(1).max(4000) })).min(1).max(12) })
       .parse(req.body);
@@ -42,11 +49,12 @@ export async function assistantRoutes(app: FastifyInstance, { db, clock, insight
 
     // Se cuenta antes de preguntar: varias a la vez no se saltan el tope
     const day = dayOf(o.timezone);
+    const { dailyLimit } = await limitOf(orgId);
     const count = () =>
-      db.pool.query('UPDATE assistant_usage SET questions = questions + 1 WHERE org_id = $1 AND day = $2 AND questions < $3', [orgId, day, assistant.dailyLimit]);
+      db.pool.query('UPDATE assistant_usage SET questions = questions + 1 WHERE org_id = $1 AND day = $2 AND questions < $3', [orgId, day, dailyLimit]);
     // Primero suma; si aún no hay fila del día, la crea; si otra pregunta la creó al mismo tiempo, vuelve a sumar
     let counted = await count();
-    if (!counted.rowCount && assistant.dailyLimit > 0) {
+    if (!counted.rowCount && dailyLimit > 0) {
       counted = await db.pool.query('INSERT IGNORE INTO assistant_usage (org_id, day, questions) VALUES ($1, $2, 1)', [orgId, day]);
       if (!counted.rowCount) counted = await count();
     }

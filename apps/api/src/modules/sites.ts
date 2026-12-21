@@ -9,6 +9,7 @@ import { ROLES } from '../plugins/auth';
 import { ctxOf, idParam, optText, type Ctx } from './context';
 import { addEvent } from './events';
 import { toSite, toTransfer } from './mappers';
+import { checkUsageLimit } from './entitlements';
 
 /** Sede para un activo nuevo: la pedida, la de quien lo crea o la más antigua de la organización. */
 export async function resolveSite(q: Queryable, ctx: Ctx, siteId?: string | null): Promise<string> {
@@ -47,6 +48,7 @@ export async function siteRoutes(app: FastifyInstance, { db, clock }: { db: Db; 
 
   app.post('/sites', { preHandler: app.requireAuth(ROLES.manage) }, async (req, reply) => {
     const b = siteBody.parse(req.body);
+    await checkUsageLimit(db.pool, req.user.orgId, 'sites', 1, clock.now());
     try {
       const { rows } = await db.pool.query('INSERT INTO sites (org_id, name, address) VALUES ($1,$2,$3) RETURNING *', [req.user.orgId, b.name, b.address]);
       reply.code(201);
@@ -67,6 +69,7 @@ export async function siteRoutes(app: FastifyInstance, { db, clock }: { db: Db; 
         const all = (await c.query('SELECT * FROM sites WHERE org_id = $1 ORDER BY id FOR UPDATE', [orgId])).rows;
         const site = all.find((s) => s.id === id);
         if (!site) throw new AppError('NOT_FOUND', 'Sede no encontrada.');
+        if (b.isActive === true && !site.is_active) await checkUsageLimit(c, orgId, 'sites', 1, clock.now());
         if (b.isActive === false && site.is_active) {
           if (all.filter((s) => s.is_active).length === 1) throw new AppError('CONFLICT', 'Debe quedar al menos una sede activa.');
           const busy = await c.query(
