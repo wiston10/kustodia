@@ -5,10 +5,12 @@ import type { Route } from '../App';
 import { PhotoStrip } from '../capture';
 import { api } from '../lib/api';
 import { CONDITION_LABEL, fmtDate } from '../lib/format';
-import { Alert, Button, Card, Field, inputCls, useLoad } from '../ui';
+import { Alert, Button, Card, Field, inputCls, LockedButton, useLoad } from '../ui';
+import { usePlan } from '../lib/plan';
 
 /** Acta del préstamo: cómo salió, cómo volvió, fotos, daños y firma. */
-export function LoanDetail({ id, go, canOperate }: { id: string; go: (r: Route) => void; canOperate: boolean }) {
+export function LoanDetail({ id, go, canOperate, canManage = false }: { id: string; go: (r: Route) => void; canOperate: boolean; canManage?: boolean }) {
+  const withRenewals = usePlan().has('renovaciones');
   const { data: l, error, reload } = useLoad(() => api<Loan>(`/loans/${id}`), [id]);
   if (error) return <Alert>{error}</Alert>;
   if (!l) return <p className="text-slate-500">Cargando…</p>;
@@ -34,7 +36,16 @@ export function LoanDetail({ id, go, canOperate }: { id: string; go: (r: Route) 
             <button className="font-medium text-brand-700" onClick={() => go({ page: 'personas', id: l.borrowerId })}>{l.borrowerName}</button> ({l.borrowerCode})
           </div>
           <div><span className="text-slate-500">Vencimiento: </span>{fmtDate(l.dueAt)}</div>
-          {canOperate && !l.returnedAt && <Renew loan={l} onDone={reload} />}
+          {canOperate && !l.returnedAt &&
+            (withRenewals ? (
+              <Renew loan={l} onDone={reload} />
+            ) : (
+              <div className="no-print">
+                <LockedButton feature="renovaciones" manage={canManage}>
+                  Renovar
+                </LockedButton>
+              </div>
+            ))}
           {l.isOverdue && <div className="font-semibold text-rose-700">Vencido sin devolver</div>}
         </div>
       </Card>

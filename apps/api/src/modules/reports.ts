@@ -7,6 +7,7 @@ import { toPdf, toXlsx, type Column, type TableDoc } from '../lib/documents';
 import { AppError } from '../lib/errors';
 import { bucketOf, bucketsBetween, type Bucket } from '../lib/zoned';
 import { ROLES } from '../plugins/auth';
+import { assertFeature } from './entitlements';
 
 const DAY = 86_400_000;
 
@@ -164,6 +165,7 @@ export async function reportRoutes(app: FastifyInstance, { db, clock }: { db: Db
     const { type } = z.object({ type: z.enum(REPORT_TYPES) }).parse(req.params);
     const q = rangeQuery.extend({ format: z.enum(['xlsx', 'pdf']).default('xlsx') }).parse(req.query);
     if (type === 'auditoria' && !ROLES.manage.includes(req.user.role)) throw new AppError('FORBIDDEN', 'Solo administradores pueden ver la auditoría.');
+    if (type === 'auditoria') await assertFeature(db.pool, req.user.orgId, 'auditoria_exportacion', clock.now());
     const doc = await build(type, req.user.orgId, q.days, q.siteId, MAX_ROWS[q.format]);
     const file = q.format === 'xlsx' ? await toXlsx(doc) : await toPdf(doc);
     return reply

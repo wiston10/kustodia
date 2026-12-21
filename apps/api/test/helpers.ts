@@ -4,6 +4,8 @@ import mysql from 'mysql2/promise';
 import { buildApp, type AppDeps } from '../src/app';
 import { createDb, createPool } from '../src/db/db';
 import { migrate } from '../src/db/migrate';
+import { syncAssetLimits } from '../src/modules/planService';
+import type { Plan } from '@kustodia/shared';
 
 /**
  * Cada archivo de tests crea una base de datos nueva en el MySQL / MariaDB de pruebas, aplica las
@@ -67,8 +69,17 @@ export async function setupTestApp(clock = testClock(), extra: Partial<Omit<AppD
 
 export type TestApp = Awaited<ReturnType<typeof setupTestApp>>;
 
-/** Registra una organización y devuelve el token del dueño. */
-export async function registerOrg(t: TestApp, name = 'Colegio Demo', sector = 'educacion', email = `dueno-${Math.random().toString(36).slice(2, 7)}@demo.co`) {
+/**
+ * Registra una organización y devuelve el token del dueño. Por defecto la deja en Empresarial (todas las
+ * secciones) para que cada archivo pruebe su función; las pruebas de planes piden 'gratis' u otro plan.
+ */
+export async function registerOrg(
+  t: TestApp,
+  name = 'Colegio Demo',
+  sector = 'educacion',
+  email = `dueno-${Math.random().toString(36).slice(2, 7)}@demo.co`,
+  plan: Plan = 'empresarial'
+) {
   const r = await t.call('POST', '/auth/register', undefined, {
     organizationName: name,
     sector,
@@ -77,7 +88,17 @@ export async function registerOrg(t: TestApp, name = 'Colegio Demo', sector = 'e
     password: 'ClaveSegura1',
   });
   if (r.status !== 201) throw new Error(JSON.stringify(r.body));
+  if (plan !== 'gratis') await setTestPlan(t, r.body.org.id, plan);
   return { token: r.body.token as string, org: r.body.org, user: r.body.user, email };
 }
 
 export const PHOTO = 'data:image/jpeg;base64,/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDAP////////////////////////////////////////////////////////////////////////////////////8=';
+
+/** Cambia el plan de una organización como lo haría un pago aprobado sin vencimiento. */
+export async function setTestPlan(t: TestApp, orgId: string, plan: Plan) {
+  await t.pool.query(
+    `UPDATE organizations SET plan = $1, billing_status = $2, plan_until = NULL WHERE id = $3`,
+    [plan, plan === 'gratis' ? 'ninguna' : 'activa', orgId]
+  );
+  await syncAssetLimits(t.pool, t.clock.now(), orgId);
+}

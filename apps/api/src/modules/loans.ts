@@ -9,6 +9,7 @@ import { AppError } from '../lib/errors';
 import { ROLES } from '../plugins/auth';
 import { ctxOf, idParam, optText, paging, type Ctx } from './context';
 import { addEvent } from './events';
+import { getOrganizationEntitlements, hasFeature } from './entitlements';
 import { pointBody, recordPosition } from './location';
 import { assertConsent } from './privacy';
 import { renewLoan } from './renewals';
@@ -94,6 +95,10 @@ export function createLoanService(db: Db, clock: Clock) {
           )
         ).rows[0];
         if (!asset) throw new AppError('NOT_FOUND', `No existe un activo con el código ${input.assetCode}.`);
+        // Reglas de categoría que dependen del plan: si la sección no está incluida, no se exigen (la regla se conserva)
+        const features = (await getOrganizationEntitlements(c, ctx.orgId, clock.now())).entitlements.enabledFeatures;
+        if (!features.includes('solicitudes')) asset.requires_approval = false;
+        if (!features.includes('fotos_firmas')) asset.requires_photos = asset.requires_signature = asset.requires_person_photo = false;
         if (asset.status === 'baja') throw new AppError('NOT_AVAILABLE', 'El activo está dado de baja.');
         if (asset.status === 'mantenimiento') throw new AppError('NOT_AVAILABLE', 'El activo está en mantenimiento.');
         if (asset.status === 'traslado') throw new AppError('NOT_AVAILABLE', 'El activo va en camino a otra sede.');
@@ -113,7 +118,7 @@ export function createLoanService(db: Db, clock: Clock) {
         if (!borrower.is_active) throw new AppError('BORROWER_BLOCKED', `${borrower.full_name} está inactivo.`);
 
         // Lo entregado sin internet ya ocurrió: se registra igual, para no perder el rastro del activo
-        if (!offline) await assertConsent(c, org.privacy, borrower);
+        if (!offline && features.includes('habeas_data')) await assertConsent(c, org.privacy, borrower);
 
         const block = (
           await c.query(
@@ -235,7 +240,8 @@ export function createLoanService(db: Db, clock: Clock) {
         [loan.id, at, ctx.userId, condition, input.photos, input.notes, input.clientId ?? null, offline, input.damages]
       );
 
-      const sentToMaintenance = condition === 'danado' && policy.damagedGoesToMaintenance;
+      const sentToMaintenance =
+        condition === 'danado' && policy.damagedGoesToMaintenance && (await hasFeature(c, ctx.orgId, 'mantenimiento', clock.now()));
       // Quien recibe trabaja en una sede: el activo queda donde lo devolvieron, aunque haya salido de otra.
       const site = (
         ctx.siteId

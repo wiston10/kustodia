@@ -3,7 +3,7 @@ import { Copy, KeyRound, Trash2, Webhook } from 'lucide-react';
 import { SCOPE_LABEL, WEBHOOK_EVENTS, type ApiKey, type ApiScope, type WebhookDelivery, type WebhookEndpoint, type WebhookEvent } from '@kustodia/shared';
 import { api } from '../lib/api';
 import { fmtDate } from '../lib/format';
-import { Alert, Button, Card, Field, inputCls, useLoad } from '../ui';
+import { Alert, Button, Card, Field, inputCls, useLoad, confirmDialog } from '../ui';
 
 /** Un secreto que solo se ve una vez. */
 export function Once({ label, value, onClose }: { label: string; value: string; onClose: () => void }) {
@@ -50,7 +50,7 @@ export function ApiKeysCard() {
               <div className="font-medium">{k.name} <code className="text-xs text-slate-500">{k.prefix}…</code></div>
               <div className="text-xs text-slate-500">{SCOPE_LABEL[k.scope].split(':')[0]} · {k.lastUsedAt ? `último uso ${fmtDate(k.lastUsedAt)}` : 'sin usar'}</div>
             </div>
-            <Button variant="ghost" onClick={() => confirm(`¿Revocar "${k.name}"? Lo que la use deja de funcionar.`) && run(() => api(`/api-keys/${k.id}`, { method: 'DELETE' }))}>Revocar</Button>
+            <Button variant="ghost" onClick={async () => (await confirmDialog(`¿Revocar "${k.name}"? Lo que la use deja de funcionar.`)) && run(() => api(`/api-keys/${k.id}`, { method: 'DELETE' }))}>Revocar</Button>
           </li>
         ))}
       </ul>
@@ -144,7 +144,7 @@ function HookRow({ h, onChange }: { h: WebhookEndpoint; onChange: () => void }) 
         })}>Probar</Button>
         <Button variant="ghost" className="px-2 py-1 text-xs" onClick={() => run(async () => setLog(log ? null : (await api<{ items: WebhookDelivery[] }>(`/webhooks/${h.id}/deliveries`)).items))}>Últimos envíos</Button>
         <Button variant="ghost" className="px-2 py-1 text-xs" onClick={() => run(async () => (await api(`/webhooks/${h.id}`, { method: 'PATCH', body: { isActive: !h.isActive } }), onChange()))}>{h.isActive ? 'Apagar' : 'Encender'}</Button>
-        <Button variant="ghost" className="px-2 py-1 text-xs" aria-label="Borrar webhook" onClick={() => confirm('¿Borrar este webhook?') && run(async () => (await api(`/webhooks/${h.id}`, { method: 'DELETE' }), onChange()))}><Trash2 size={14} /></Button>
+        <Button variant="ghost" className="px-2 py-1 text-xs" aria-label="Borrar webhook" onClick={async () => (await confirmDialog('¿Borrar este webhook?')) && run(async () => (await api(`/webhooks/${h.id}`, { method: 'DELETE' }), onChange()))}><Trash2 size={14} /></Button>
       </div>
       {msg && <Alert kind={msg.kind}>{msg.text}</Alert>}
       {log && (log.length === 0 ? <p className="text-xs text-slate-500">Aún no hay envíos.</p> : (

@@ -125,10 +125,75 @@ export function featureError(feature: Feature) {
   );
 }
 
+/** Lanza «no incluido en tu plan» si la organización no tiene la sección. Para usar dentro de los servicios. */
+export async function assertFeature(q: Queryable, orgId: string, feature: Feature, now: Date) {
+  if (!(await hasFeature(q, orgId, feature, now))) throw featureError(feature);
+}
+
+type Method = 'GET' | 'POST' | 'PATCH' | 'DELETE' | '*';
+/**
+ * Qué rutas pertenecen a cada sección. Es el único mapa: al registrar las rutas se les agrega la verificación,
+ * así ninguna sección cerrada se abre por fuera de la web (API, app, kiosco o portal).
+ * Las rutas públicas (sin sesión) del portal se verifican dentro del módulo.
+ * Lo que depende de un dato y no de la ruta (WhatsApp, fotos y firmas, exportar la auditoría) se verifica en el servicio.
+ */
+export const FEATURE_ROUTES: Array<[Method, RegExp, Feature]> = [
+  ['*', /^\/reservations(\/|$)/, 'reservas'],
+  ['POST', /^\/loans\/:id\/renew$/, 'renovaciones'],
+  ['POST', /^\/portal\/loans\/:id\/renew$/, 'renovaciones'],
+  ['*', /^\/requests(\/|$)/, 'solicitudes'],
+  ['POST', /^\/kiosk\/requests$/, 'solicitudes'],
+  ['*', /^\/portal\/requests(\/|$)/, 'solicitudes'],
+  ['*', /^\/assets\/:id\/maintenance$/, 'mantenimiento'],
+  ['*', /^\/maintenance(\/|$)/, 'mantenimiento'],
+  ['POST', /^\/(assets|borrowers)\/import$/, 'importacion'],
+  ['GET', /^\/(metrics|reports\/:type)$/, 'informes_exportacion'],
+  ['*', /^\/privacy(\/|$)/, 'habeas_data'],
+  ['*', /^\/borrowers\/:id\/(consents|consents\/revoke|data-export|anonymize)$/, 'habeas_data'],
+  ['*', /^\/portal\/(consent|privacy-requests|my-data)$/, 'habeas_data'],
+  ['*', /^\/transfers(\/|$)/, 'multisede'],
+  ['*', /^\/kiosks?(\/|$)/, 'autoservicio'],
+  ['*', /^\/portal\/(me|assets|settings|requests|loans)(\/|$)/, 'autoservicio'],
+  ['*', /^\/borrowers\/:id\/portal-(link|logout)$/, 'autoservicio'],
+  ['*', /^\/(insights|borrowers\/:id\/risk)$/, 'inteligencia'],
+  ['POST', /^\/assistant\/ask$/, 'asistente'],
+  ['*', /^\/(location\/|zones|trackers(?!\/ingest))/, 'ubicacion'],
+  ['*', /^\/(api-keys|webhooks)(\/|$)/, 'api_webhooks'],
+  ['*', /^\/lockers(\/|$)/, 'lockers'],
+  ['PATCH', /^\/branding$/, 'marca_blanca'],
+];
+
+/** Secciones que exige una ruta (sin el prefijo /api/v1). */
+export function featuresForRoute(method: string, url: string): Feature[] {
+  const path = url.replace(/^\/api\/v1/, '');
+  return FEATURE_ROUTES.filter(([m, re]) => (m === '*' || m === method) && re.test(path)).map(([, , f]) => f);
+}
+
 export function registerFeatureGuard(app: FastifyInstance, { db, clock }: { db: Db; clock: Clock }) {
-  app.decorate('requireFeature', (feature: Feature) => async (req: FastifyRequest) => {
+  const guard = (features: Feature[]) => async (req: FastifyRequest) => {
     if (!req.user?.orgId) throw new AppError('UNAUTHORIZED', 'Inicia sesión.');
-    if (!(await hasFeature(db.pool, req.user.orgId, feature, clock.now()))) throw featureError(feature);
+    const { entitlements } = await getOrganizationEntitlements(db.pool, req.user.orgId, clock.now());
+    // Las llaves de API solo funcionan si el plan incluye la API
+    const needed = req.user.kind === 'api' ? [...features, 'api_webhooks' as const] : features;
+    const missing = needed.find((f) => !entitlements.enabledFeatures.includes(f));
+    if (missing) throw featureError(missing);
+  };
+  app.decorate('requireFeature', (feature: Feature) => guard([feature]));
+  // Rutas sin sección propia: con llave de API también hace falta que el plan incluya la API
+  const apiKeyGuard = async (req: FastifyRequest) => {
+    if (req.user?.kind !== 'api') return;
+    if (!(await hasFeature(db.pool, req.user.orgId, 'api_webhooks', clock.now()))) throw featureError('api_webhooks');
+  };
+
+  // La verificación va después de la de sesión (que define req.user), al final de los preHandler de cada ruta
+  app.addHook('onRoute', (route) => {
+    if (!route.url.startsWith('/api/v1/')) return;
+    const methods = (Array.isArray(route.method) ? route.method : [route.method]).map(String);
+    const features = [...new Set(methods.flatMap((m) => featuresForRoute(m, route.url)))];
+    const pre = route.preHandler ? (Array.isArray(route.preHandler) ? route.preHandler : [route.preHandler]) : [];
+    const hasAuth = pre.length > 0;
+    if (features.length) route.preHandler = [...pre, guard(features)];
+    else if (hasAuth) route.preHandler = [...pre, apiKeyGuard];
   });
 }
 

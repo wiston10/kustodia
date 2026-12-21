@@ -3,7 +3,7 @@ import { CircleAlert, CircleCheck, Download, ShieldCheck, UserX } from 'lucide-r
 import { PRIVACY_KIND, type Consent, type PortalHome, type PrivacyCheck, type PrivacyRequest, type PrivacyRequestKind, type PrivacySettings } from '@kustodia/shared';
 import { api, portalApi } from '../lib/api';
 import { fmtDate } from '../lib/format';
-import { Alert, Button, Card, Empty, Field, inputCls, useLoad } from '../ui';
+import { Alert, Button, Card, Empty, Field, inputCls, useLoad, confirmDialog, promptDialog } from '../ui';
 
 const fmtDay = (d: string) => d.split('-').reverse().join('/');
 function saveJson(data: unknown, name: string) {
@@ -64,7 +64,7 @@ export function PrivacyCard() {
             <span>No prestar a quien no haya autorizado el uso de sus datos</span>
           </label>
           <Field label="Borrar firmas y fotos de personas">
-            <select className={inputCls} value={d.settings.imageRetentionDays ?? ''} onChange={(e) => (!e.target.value || confirm(`Cada día se borrarán, sin poder recuperarlas, las firmas y fotos de personas de préstamos devueltos hace más de ${e.target.value} días. ¿Seguir?`)) && patch({ imageRetentionDays: e.target.value ? Number(e.target.value) : null })}>
+            <select className={inputCls} value={d.settings.imageRetentionDays ?? ''} onChange={async (e) => { const v = e.target.value; if (!v || (await confirmDialog({ title: '¿Borrar firmas y fotos antiguas?', description: `Cada día se borrarán, sin poder recuperarlas, las firmas y fotos de personas de préstamos devueltos hace más de ${v} días.`, confirmLabel: 'Sí, activar', danger: true }))) patch({ imageRetentionDays: v ? Number(v) : null }); }}>
               <option value="">Nunca</option>
               {[30, 90, 180, 365].map((n) => <option key={n} value={n}>{n} días después de la devolución</option>)}
             </select>
@@ -177,9 +177,9 @@ export function PersonPrivacy({ id, name, manage, onChange }: { id: string; name
       <div className="flex flex-wrap gap-2">
         {!valid && d.data.version > 0 && <Button variant="secondary" onClick={() => setAdding(!adding)}>Registrar autorización</Button>}
         {manage && <Button variant="ghost" onClick={() => run(async () => saveJson(await api(`/borrowers/${id}/data-export`), 'datos-personales.json'))}><Download size={16} /> Copia de sus datos</Button>}
-        {manage && valid && <Button variant="ghost" onClick={() => confirm('¿Registrar que retiró su autorización?') && run(() => api(`/borrowers/${id}/consents/revoke`, { method: 'POST' }))}>Retiró la autorización</Button>}
+        {manage && valid && <Button variant="ghost" onClick={async () => (await confirmDialog('¿Registrar que retiró su autorización?')) && run(() => api(`/borrowers/${id}/consents/revoke`, { method: 'POST' }))}>Retiró la autorización</Button>}
         {manage && (
-          <Button variant="ghost" className="text-rose-700" onClick={() => prompt(`Se borrarán para siempre nombre, documento, contacto, fotos, firmas y notas de ${name}. El historial de los activos queda sin su nombre. No lo hagas si debes conservar los datos por ley o por un contrato. Escribe BORRAR para seguir.`) === 'BORRAR' && run(() => api(`/borrowers/${id}/anonymize`, { method: 'POST' }), onChange)}>
+          <Button variant="ghost" className="text-rose-700" onClick={async () => (await promptDialog({ title: `Anonimizar a ${name}`, description: 'Se borrarán para siempre nombre, documento, contacto, fotos, firmas y notas. El historial de los activos queda sin su nombre. No lo hagas si debes conservar los datos por ley o por un contrato.', fields: [{ name: 'ok', label: 'Escribe BORRAR para seguir', required: true }], confirmLabel: 'Anonimizar', danger: true }))?.ok === 'BORRAR' && run(() => api(`/borrowers/${id}/anonymize`, { method: 'POST' }), onChange)}>
             <UserX size={16} /> Anonimizar
           </Button>
         )}

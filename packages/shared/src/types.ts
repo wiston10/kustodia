@@ -147,8 +147,14 @@ export interface Asset {
   siteName?: string | null;
   status: AssetStatus;
   condition: Condition;
+  /** Valor de compra. */
   value?: number | null;
   notes?: string | null;
+  /** Fechas AAAA-MM-DD. */
+  purchasedOn?: string | null;
+  warrantyUntil?: string | null;
+  usefulLifeMonths?: number | null;
+  residualValue?: number | null;
   createdAt: string;
   updatedAt: string;
 }
@@ -279,6 +285,25 @@ export interface SyncResult {
   loanId?: string;
   error?: string;
   message?: string;
+}
+
+/** Algo que requiere que alguien intervenga, para el panel (centro de operaciones). */
+export type AttentionKind =
+  | 'prestamos_vencidos'
+  | 'solicitudes_pendientes'
+  | 'habeas_data'
+  | 'traslados_en_transito'
+  | 'mantenimiento_abierto'
+  | 'reservas_proximas'
+  | 'garantias_por_vencer'
+  | 'limite_plan';
+
+export interface AttentionItem {
+  kind: AttentionKind;
+  count: number;
+  severity: 'alta' | 'media' | 'baja';
+  /** El caso más antiguo (o el vencimiento más cercano en Habeas Data). */
+  oldestAt: string | null;
 }
 
 export interface DashboardStats {

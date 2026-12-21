@@ -158,7 +158,7 @@ export async function buildApp(deps: AppDeps) {
       await v1.register(locationRoutes, { db, clock, notifier });
       await v1.register(lockerRoutes, { db, lockers, allowPrivate });
       await v1.register(reservationRoutes, { db, clock });
-      await v1.register(notificationRoutes, { db, notifier });
+      await v1.register(notificationRoutes, { db, notifier, clock });
       await v1.register(dashboardRoutes, { db, clock });
       v1.get('/openapi.json', async () => openapi(deps.billing?.appUrl ?? 'http://localhost:3000'));
       await v1.register(apiKeyRoutes, { db, clock });

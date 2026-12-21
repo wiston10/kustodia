@@ -3,7 +3,7 @@ import { MonitorSmartphone, UserRound } from 'lucide-react';
 import type { Kiosk, PortalSettings } from '@kustodia/shared';
 import { api } from '../lib/api';
 import { fmtDate } from '../lib/format';
-import { Alert, Button, Card, inputCls, QrImage, useLoad } from '../ui';
+import { Alert, Button, Card, inputCls, QrImage, useLoad, confirmDialog } from '../ui';
 import { useSites } from './Sites';
 
 type PortalState = PortalSettings & { url: string; codesByEmail: boolean };
@@ -100,7 +100,7 @@ export function KiosksCard() {
               <div className="font-medium">{k.name}</div>
               <div className="text-xs text-slate-500">{k.siteName} · {k.lastSeenAt ? `último uso ${fmtDate(k.lastSeenAt)}` : 'sin activar'}</div>
             </div>
-            <Button variant="ghost" onClick={() => confirm(`¿Desactivar "${k.name}"? La tablet dejará de funcionar.`) && run(() => api(`/kiosks/${k.id}`, { method: 'DELETE' }))}>Desactivar</Button>
+            <Button variant="ghost" onClick={async () => (await confirmDialog(`¿Desactivar "${k.name}"? La tablet dejará de funcionar.`)) && run(() => api(`/kiosks/${k.id}`, { method: 'DELETE' }))}>Desactivar</Button>
           </li>
         ))}
       </ul>

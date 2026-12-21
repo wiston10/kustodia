@@ -8,17 +8,14 @@ import { verifyPassword } from '../lib/password';
 import type { TokenClaims } from '../plugins/auth';
 import type { Clock } from '../lib/clock';
 import { systemClock } from '../lib/clock';
-import { OVERRIDE_KINDS, type Feature } from '@kustodia/shared';
+import { FEATURES, OVERRIDE_KINDS, type Feature } from '@kustodia/shared';
 import { recordBillingChange, toBillingChange } from './billingLog';
 import { toOverride } from './entitlements';
 import { syncAssetLimits } from './planService';
 import { paging } from './context';
 
-/**
- * Secciones que hoy la API ya restringe por plan: solo para ellas tiene efecto una excepción de sección.
- * Se amplía a medida que cada sección pasa por app.requireFeature.
- */
-export const ENFORCED_FEATURES: Feature[] = ['asistente'];
+/** Secciones que la API restringe por plan (todas, desde la matriz del 21-dic-2026): se pueden abrir o cerrar por organización. */
+export const ENFORCED_FEATURES: Feature[] = [...FEATURES];
 /** Límites de consumo que hoy se aplican. */
 export const ENFORCED_USAGE_LIMITS = ['assistantQuestionsPerDay'] as const;
 

@@ -33,12 +33,12 @@ describe('importación de activos', () => {
   });
 
   it('respeta el límite del plan sin importar a medias', async () => {
-    const { token } = await registerOrg(t, 'Grande', 'empresa');
-    const assets = Array.from({ length: 51 }, (_, i) => ({ name: `Silla ${i}` }));
+    const { token } = await registerOrg(t, 'Grande', 'empresa', undefined, 'basico');
+    const assets = Array.from({ length: 501 }, (_, i) => ({ name: `Silla ${i}` }));
     const r = await t.call('POST', '/assets/import', token, { assets });
     expect(r.status).toBe(402);
     expect((await t.call('GET', '/assets', token)).body.total).toBe(0);
-    expect((await t.call('POST', '/assets/import', token, { assets: assets.slice(1) })).body.created).toBe(50);
+    expect((await t.call('POST', '/assets/import', token, { assets: assets.slice(1) })).body.created).toBe(500);
   });
 });
 

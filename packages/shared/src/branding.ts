@@ -22,9 +22,21 @@ export function colorProblem(hex: string): string | null {
   if (!/^#[0-9a-f]{6}$/i.test(hex)) return 'El color debe tener la forma #0f766e.';
   return contrastOnWhite(hex) < 4.5 ? 'Ese color es muy claro: el texto no se leería. Elige uno más oscuro.' : null;
 }
-/** Tonos de la interfaz a partir del color principal. */
-export function brandShades(hex: string): Record<'50' | '100' | '600' | '700' | '800', string> {
+export const BRAND_SHADES = ['50', '100', '600', '700', '800', '900', '950'] as const;
+export type BrandShade = (typeof BRAND_SHADES)[number];
+
+/** Tonos de la interfaz a partir del color principal. 900 y 950 son el fondo oscuro del menú lateral. */
+export function brandShades(hex: string): Record<BrandShade, string> {
   const c = rgb(hex);
   const white = [255, 255, 255];
-  return { '50': toHex(mix(c, white, 0.94)), '100': toHex(mix(c, white, 0.85)), '600': toHex(mix(c, white, 0.12)), '700': hex.toLowerCase(), '800': toHex(mix(c, [0, 0, 0], 0.2)) };
+  const black = [0, 0, 0];
+  return {
+    '50': toHex(mix(c, white, 0.94)),
+    '100': toHex(mix(c, white, 0.85)),
+    '600': toHex(mix(c, white, 0.12)),
+    '700': hex.toLowerCase(),
+    '800': toHex(mix(c, black, 0.2)),
+    '900': toHex(mix(c, black, 0.45)),
+    '950': toHex(mix(c, black, 0.65)),
+  };
 }

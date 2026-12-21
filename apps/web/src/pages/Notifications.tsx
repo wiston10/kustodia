@@ -1,9 +1,10 @@
 import { useEffect, useState } from 'react';
-import { Bell } from 'lucide-react';
 import type { NotificationLog, NotifyChannel, NotifySettings } from '@kustodia/shared';
 import { api } from '../lib/api';
 import { fmtDate } from '../lib/format';
-import { Alert, Button, Card, Field, inputCls, useLoad } from '../ui';
+import { Bell, Lock } from 'lucide-react';
+import { Alert, Button, Card, Field, inputCls, LockedButton, useLoad } from '../ui';
+import { usePlan } from '../lib/plan';
 
 type ChannelState = 'listo' | 'simulado' | 'sin_configurar';
 interface Config {
@@ -18,6 +19,7 @@ const ZONES = ['America/Bogota', 'America/Lima', 'America/Guayaquil', 'America/M
 
 /** Avisos de vencimiento a quien tiene el activo. */
 export function NotificationsCard() {
+  const withWhatsapp = usePlan().has('avisos_whatsapp');
   const { data, error } = useLoad(() => api<Config>('/notifications/settings'));
   const log = useLoad(() => api<{ items: NotificationLog[] }>('/notifications?pageSize=20'));
   const [s, setS] = useState<(NotifySettings & { timezone: string }) | null>(null);
@@ -62,13 +64,18 @@ export function NotificationsCard() {
         <Bell size={18} className="text-brand-700" /> Avisos de vencimiento
       </h2>
       {simulated && <Alert kind="info">Modo simulado: los avisos se registran abajo, pero no sale ningún mensaje.</Alert>}
-      {(['email', 'whatsapp'] as const).map((c) => (
-        <label key={c} className="flex items-center gap-2">
-          <input type="checkbox" checked={s[c]} onChange={(e) => setS({ ...s, [c]: e.target.checked })} />
-          Avisar por {CHANNEL[c].toLowerCase() === 'correo' ? 'correo' : 'WhatsApp'}
-          {data.channels[c] === 'sin_configurar' && <span className="text-xs text-amber-700">(falta configurarlo en el servidor)</span>}
-        </label>
-      ))}
+      {(['email', 'whatsapp'] as const).map((c) => {
+        const locked = c === 'whatsapp' && !withWhatsapp;
+        return (
+          <label key={c} className={`flex items-center gap-2 ${locked ? 'text-ink-subtle' : ''}`}>
+            {/* Sin el plan, WhatsApp no se puede encender (si quedó encendido de antes, no se envía) */}
+            <input type="checkbox" checked={s[c] && !locked} disabled={locked} onChange={(e) => setS({ ...s, [c]: e.target.checked })} />
+            Avisar por {CHANNEL[c].toLowerCase() === 'correo' ? 'correo' : 'WhatsApp'}
+            {locked && <Lock size={12} aria-label="No incluido en tu plan" />}
+            {!locked && data.channels[c] === 'sin_configurar' && <span className="text-xs text-amber-700">(falta configurarlo en el servidor)</span>}
+          </label>
+        );
+      })}
       <div className="grid grid-cols-3 gap-3">
         <Field label="Horas antes">
           <input className={inputCls} type="number" min={1} max={168} value={s.hoursBefore} onChange={num('hoursBefore')} />
@@ -88,8 +95,16 @@ export function NotificationsCard() {
       <Button onClick={save}>Guardar avisos</Button>
       <div className="flex flex-wrap items-center gap-2 border-t border-slate-100 pt-3">
         <Button variant="secondary" onClick={() => test('email')}>Probar en mi correo</Button>
-        <input className={`${inputCls} max-w-40`} placeholder="Celular" inputMode="tel" value={phone} onChange={(e) => setPhone(e.target.value)} />
-        <Button variant="secondary" disabled={!phone} onClick={() => test('whatsapp')}>Probar WhatsApp</Button>
+        {withWhatsapp ? (
+          <>
+            <input className={`${inputCls} max-w-40`} aria-label="Celular para la prueba" placeholder="Celular" inputMode="tel" value={phone} onChange={(e) => setPhone(e.target.value)} />
+            <Button variant="secondary" disabled={!phone} onClick={() => test('whatsapp')}>Probar WhatsApp</Button>
+          </>
+        ) : (
+          <LockedButton feature="avisos_whatsapp" manage>
+            Avisos por WhatsApp
+          </LockedButton>
+        )}
       </div>
       {msg && <Alert kind={msg.kind}>{msg.text}</Alert>}
       {!!log.data?.items.length && (

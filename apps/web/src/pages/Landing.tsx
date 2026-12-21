@@ -31,6 +31,7 @@ import {
   Workflow,
 } from 'lucide-react';
 import { DEFAULT_PLAN_PRICES_COP, PLAN_LABEL, PLAN_ASSET_LIMITS, TRIAL_DAYS, type Plan, type PublicPlans } from '@kustodia/shared';
+import { planIncludes } from '../lib/planContents';
 import { api } from '../lib/api';
 import { fmtCop } from '../lib/format';
 
@@ -53,9 +54,6 @@ const PLAN_PITCH: Record<Plan, string> = {
   pro: 'Para varias sedes y equipos.',
   empresarial: 'Para operaciones grandes.',
 };
-/** Los planes solo cambian en cuántos activos caben: todas las funciones vienen en todos. */
-const IN_EVERY_PLAN = ['Todas las funciones', 'Usuarios y sedes sin límite', 'App para iPhone y Android'];
-
 const FEATURES = [
   { icon: QrCode, title: 'Presta en segundos', text: 'Escanea el QR del activo y el carnet de la persona. Listo: queda quién lo tiene, desde cuándo y hasta cuándo.' },
   { icon: IdCard, title: 'Lee carnets y cédulas', text: 'Con la cámara, con un lector USB o con una foto. Nada de digitar nombres ni documentos.' },
@@ -154,7 +152,7 @@ function Header({ signup }: { signup: boolean }) {
         </div>
         <div className="flex items-center gap-2 text-sm font-semibold">
           <a href="/entrar" className="rounded-lg px-3 py-2 text-slate-200 hover:bg-white/10">Ingresar</a>
-          {signup && <a href="/registro" className="hidden rounded-lg bg-teal-400 px-3 py-2 text-slate-950 hover:bg-teal-300 sm:inline-block">Probar gratis</a>}
+          {signup && <a href="/registro" className="hidden rounded-lg bg-turquesa-400 px-3 py-2 text-slate-950 hover:bg-turquesa-300 sm:inline-block">Probar gratis</a>}
         </div>
       </nav>
     </header>
@@ -164,17 +162,17 @@ function Header({ signup }: { signup: boolean }) {
 function Hero({ signup, trialDays }: { signup: boolean; trialDays: number }) {
   return (
     <section className="relative overflow-hidden bg-slate-950 text-white">
-      <div aria-hidden className="pointer-events-none absolute -left-40 -top-40 h-[32rem] w-[32rem] rounded-full bg-teal-500/30 blur-3xl" />
+      <div aria-hidden className="pointer-events-none absolute -left-40 -top-40 h-[32rem] w-[32rem] rounded-full bg-turquesa-500/30 blur-3xl" />
       <div aria-hidden className="pointer-events-none absolute -right-32 top-24 h-[28rem] w-[28rem] rounded-full bg-sky-500/20 blur-3xl" />
       <div aria-hidden className="pointer-events-none absolute inset-0 bg-[radial-gradient(rgba(255,255,255,0.08)_1px,transparent_1px)] [background-size:24px_24px]" />
       <div className="relative mx-auto grid max-w-6xl items-center gap-12 px-4 pb-20 pt-14 md:grid-cols-2 md:px-6 md:pb-28 md:pt-20">
         <div>
-          <p className="mb-4 inline-flex items-center gap-2 rounded-full border border-teal-400/30 bg-teal-400/10 px-3 py-1 text-xs font-semibold text-teal-200">
+          <p className="mb-4 inline-flex items-center gap-2 rounded-full border border-turquesa-400/30 bg-turquesa-400/10 px-3 py-1 text-xs font-semibold text-turquesa-200">
             <Sparkles size={14} /> Ahora con asistente de IA, lockers y app móvil
           </p>
           <h1 className="text-4xl font-extrabold leading-tight tracking-tight md:text-6xl">
             Todo lo que prestas,{' '}
-            <span className="bg-gradient-to-r from-teal-300 via-emerald-300 to-sky-300 bg-clip-text text-transparent">bajo control</span>.
+            <span className="bg-gradient-to-r from-turquesa-300 via-emerald-300 to-sky-300 bg-clip-text text-transparent">bajo control</span>.
           </h1>
           <p className="mt-5 max-w-xl text-lg text-slate-300">
             Kustodia lleva el préstamo y la custodia de equipos, herramientas y llaves con un QR. Sabes quién tiene cada cosa, desde
@@ -182,7 +180,7 @@ function Hero({ signup, trialDays }: { signup: boolean; trialDays: number }) {
           </p>
           <div className="mt-8 flex flex-wrap gap-3">
             {signup && (
-              <a href="/registro" className="inline-flex items-center gap-2 rounded-xl bg-teal-400 px-5 py-3 font-semibold text-slate-950 shadow-lg shadow-teal-500/30 hover:bg-teal-300">
+              <a href="/registro" className="inline-flex items-center gap-2 rounded-xl bg-turquesa-400 px-5 py-3 font-semibold text-slate-950 shadow-lg shadow-turquesa-500/30 hover:bg-turquesa-300">
                 Empieza gratis <ArrowRight size={18} />
               </a>
             )}
@@ -207,13 +205,13 @@ function PhoneMock() {
   ];
   return (
     <div aria-hidden className="relative mx-auto w-full max-w-sm">
-      <div className="absolute -inset-6 rounded-[3rem] bg-gradient-to-br from-teal-400/30 to-sky-400/10 blur-2xl" />
+      <div className="absolute -inset-6 rounded-[3rem] bg-gradient-to-br from-turquesa-400/30 to-sky-400/10 blur-2xl" />
       <div className="relative rounded-[2.6rem] border border-white/15 bg-slate-900 p-3 shadow-2xl">
         <div className="mx-auto mb-2 h-5 w-24 rounded-full bg-black" />
         <div className="space-y-3 rounded-[2rem] bg-slate-50 p-4 text-slate-900">
           <div className="flex items-center justify-between">
             <span className="text-sm font-bold">Panel</span>
-            <span className="rounded-full bg-teal-100 px-2 py-0.5 text-[10px] font-semibold text-teal-800">En línea</span>
+            <span className="rounded-full bg-turquesa-100 px-2 py-0.5 text-[10px] font-semibold text-turquesa-800">En línea</span>
           </div>
           <div className="grid grid-cols-3 gap-2 text-center">
             {[
@@ -227,7 +225,7 @@ function PhoneMock() {
               </div>
             ))}
           </div>
-          <div className="rounded-xl bg-gradient-to-br from-teal-600 to-teal-800 p-4 text-white">
+          <div className="rounded-xl bg-gradient-to-br from-turquesa-600 to-turquesa-800 p-4 text-white">
             <div className="flex items-center gap-2 text-xs font-semibold"><ScanLine size={14} /> Escanear</div>
             <div className="mt-3 grid h-24 place-items-center rounded-lg border-2 border-dashed border-white/40">
               <QrCode size={48} className="opacity-90" />
@@ -247,11 +245,11 @@ function PhoneMock() {
         </div>
       </div>
       <div className="absolute -bottom-5 -left-4 hidden rounded-2xl bg-white p-3 text-slate-900 shadow-xl sm:block">
-        <div className="flex items-center gap-2 text-xs font-semibold"><Bell size={14} className="text-teal-700" /> Aviso enviado</div>
+        <div className="flex items-center gap-2 text-xs font-semibold"><Bell size={14} className="text-turquesa-700" /> Aviso enviado</div>
         <div className="text-[10px] text-slate-500">WhatsApp a Ana Pérez</div>
       </div>
       <div className="absolute -right-4 top-24 hidden rounded-2xl bg-white p-3 text-slate-900 shadow-xl sm:block">
-        <div className="flex items-center gap-2 text-xs font-semibold"><LockKeyhole size={14} className="text-teal-700" /> Locker 3 abierto</div>
+        <div className="flex items-center gap-2 text-xs font-semibold"><LockKeyhole size={14} className="text-turquesa-700" /> Locker 3 abierto</div>
         <div className="text-[10px] text-slate-500">Con el carnet</div>
       </div>
     </div>
@@ -263,7 +261,7 @@ function Section({ id, eyebrow, title, intro, children, dark = false }: { id?: s
     <section id={id} className={`scroll-mt-16 ${dark ? 'bg-slate-950 text-white' : ''}`}>
       <div className="mx-auto max-w-6xl px-4 py-20 md:px-6">
         <div className="mx-auto mb-12 max-w-2xl text-center">
-          <p className={`text-sm font-semibold uppercase tracking-widest ${dark ? 'text-teal-300' : 'text-teal-700'}`}>{eyebrow}</p>
+          <p className={`text-sm font-semibold uppercase tracking-widest ${dark ? 'text-turquesa-300' : 'text-turquesa-700'}`}>{eyebrow}</p>
           <h2 className="mt-2 text-3xl font-extrabold tracking-tight md:text-4xl">{title}</h2>
           {intro && <p className={`mt-4 text-lg ${dark ? 'text-slate-300' : 'text-slate-600'}`}>{intro}</p>}
         </div>
@@ -279,7 +277,7 @@ function Sectors() {
       <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
         {SECTORS.map(({ icon: Icon, name, text }) => (
           <div key={name} className="flex items-start gap-4 rounded-2xl border border-slate-200 p-5 transition hover:-translate-y-0.5 hover:shadow-lg">
-            <span className="grid h-11 w-11 shrink-0 place-items-center rounded-xl bg-teal-50 text-teal-700"><Icon size={22} /></span>
+            <span className="grid h-11 w-11 shrink-0 place-items-center rounded-xl bg-turquesa-50 text-turquesa-700"><Icon size={22} /></span>
             <div>
               <h3 className="font-bold">{name}</h3>
               <p className="text-sm text-slate-600">{text}</p>
@@ -296,14 +294,14 @@ function Features() {
     <section id="funciones" className="scroll-mt-16 bg-slate-50">
       <div className="mx-auto max-w-6xl px-4 py-20 md:px-6">
         <div className="mx-auto mb-12 max-w-2xl text-center">
-          <p className="text-sm font-semibold uppercase tracking-widest text-teal-700">Funciones</p>
+          <p className="text-sm font-semibold uppercase tracking-widest text-turquesa-700">Funciones</p>
           <h2 className="mt-2 text-3xl font-extrabold tracking-tight md:text-4xl">Adiós al cuaderno y a la hoja de cálculo</h2>
           <p className="mt-4 text-lg text-slate-600">Todo lo que necesitas para prestar, recibir y no perder nada.</p>
         </div>
         <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
           {FEATURES.map(({ icon: Icon, title, text }) => (
             <div key={title} className="rounded-2xl bg-white p-6 shadow-sm ring-1 ring-slate-200">
-              <span className="grid h-11 w-11 place-items-center rounded-xl bg-gradient-to-br from-teal-500 to-teal-700 text-white shadow-md shadow-teal-600/30"><Icon size={22} /></span>
+              <span className="grid h-11 w-11 place-items-center rounded-xl bg-gradient-to-br from-turquesa-500 to-turquesa-700 text-white shadow-md shadow-turquesa-600/30"><Icon size={22} /></span>
               <h3 className="mt-4 font-bold">{title}</h3>
               <p className="mt-1 text-sm text-slate-600">{text}</p>
             </div>
@@ -320,13 +318,13 @@ function Spotlight() {
       <div className="grid gap-6 lg:grid-cols-3">
         {SPOTLIGHT.map(({ icon: Icon, tag, title, text, points }) => (
           <div key={tag} className="relative overflow-hidden rounded-3xl border border-white/10 bg-gradient-to-b from-white/10 to-white/[0.02] p-7">
-            <div aria-hidden className="absolute -right-10 -top-10 h-32 w-32 rounded-full bg-teal-400/20 blur-2xl" />
-            <span className="inline-flex items-center gap-2 rounded-full bg-teal-400/15 px-3 py-1 text-xs font-semibold text-teal-200"><Icon size={14} /> {tag}</span>
+            <div aria-hidden className="absolute -right-10 -top-10 h-32 w-32 rounded-full bg-turquesa-400/20 blur-2xl" />
+            <span className="inline-flex items-center gap-2 rounded-full bg-turquesa-400/15 px-3 py-1 text-xs font-semibold text-turquesa-200"><Icon size={14} /> {tag}</span>
             <h3 className="mt-4 text-xl font-bold">{title}</h3>
             <p className="mt-2 text-sm text-slate-300">{text}</p>
             <ul className="mt-5 space-y-2 text-sm">
               {points.map((p) => (
-                <li key={p} className="flex items-center gap-2"><Check size={16} className="text-teal-300" /> {p}</li>
+                <li key={p} className="flex items-center gap-2"><Check size={16} className="text-turquesa-300" /> {p}</li>
               ))}
             </ul>
           </div>
@@ -343,7 +341,7 @@ function Steps() {
         {STEPS.map(({ icon: Icon, title, text }, i) => (
           <li key={title} className="relative rounded-2xl border border-slate-200 p-6">
             <span className="absolute -top-4 left-6 grid h-8 w-8 place-items-center rounded-full bg-slate-950 text-sm font-bold text-white">{i + 1}</span>
-            <Icon size={28} className="text-teal-700" />
+            <Icon size={28} className="text-turquesa-700" />
             <h3 className="mt-3 font-bold">{title}</h3>
             <p className="mt-1 text-sm text-slate-600">{text}</p>
           </li>
@@ -361,17 +359,17 @@ function Trust() {
     { icon: Workflow, title: 'Se conecta', text: 'API abierta y webhooks para tu software de nómina, inventario o ERP.' },
   ];
   return (
-    <section className="bg-gradient-to-br from-teal-50 via-white to-sky-50">
+    <section className="bg-gradient-to-br from-turquesa-50 via-white to-sky-50">
       <div className="mx-auto grid max-w-6xl gap-10 px-4 py-20 md:grid-cols-[1fr_1.4fr] md:px-6">
         <div>
-          <p className="text-sm font-semibold uppercase tracking-widest text-teal-700">Confianza</p>
+          <p className="text-sm font-semibold uppercase tracking-widest text-turquesa-700">Confianza</p>
           <h2 className="mt-2 text-3xl font-extrabold tracking-tight md:text-4xl">Tus datos y los de tu gente, protegidos</h2>
           <p className="mt-4 text-lg text-slate-600">Cada cambio queda en un registro de auditoría que nadie puede borrar.</p>
         </div>
         <div className="grid gap-4 sm:grid-cols-2">
           {items.map(({ icon: Icon, title, text }) => (
             <div key={title} className="rounded-2xl bg-white/80 p-5 shadow-sm ring-1 ring-slate-200">
-              <Icon size={24} className="text-teal-700" />
+              <Icon size={24} className="text-turquesa-700" />
               <h3 className="mt-3 font-bold">{title}</h3>
               <p className="mt-1 text-sm text-slate-600">{text}</p>
             </div>
@@ -384,27 +382,22 @@ function Trust() {
 
 function Pricing({ offer }: { offer: PublicPlans }) {
   return (
-    <Section id="planes" eyebrow="Planes" title="Precios claros, en pesos" intro={`Todas las funciones vienen en todos los planes: solo cambia cuántos activos manejas. Los planes pagos traen ${offer.trialDays} días de prueba.`}>
+    <Section id="planes" eyebrow="Planes" title="Precios claros, en pesos" intro={`Empieza gratis y sube cuando lo necesites: cada plan suma secciones y capacidad. Los planes pagos traen ${offer.trialDays} días de prueba con todo lo del plan.`}>
       <div className="grid gap-4 md:grid-cols-2 lg:grid-cols-4">
         {offer.plans.map((p) => {
           const featured = p.plan === 'pro';
           return (
-            <div key={p.plan} className={`relative flex flex-col rounded-3xl p-6 ${featured ? 'bg-slate-950 text-white shadow-2xl shadow-teal-900/30 ring-2 ring-teal-400' : 'border border-slate-200'}`}>
-              {featured && <span className="absolute -top-3 left-6 rounded-full bg-teal-400 px-3 py-0.5 text-xs font-bold text-slate-950">El más elegido</span>}
+            <div key={p.plan} className={`relative flex flex-col rounded-3xl p-6 ${featured ? 'bg-slate-950 text-white shadow-2xl shadow-turquesa-900/30 ring-2 ring-turquesa-400' : 'border border-slate-200'}`}>
+              {featured && <span className="absolute -top-3 left-6 rounded-full bg-turquesa-400 px-3 py-0.5 text-xs font-bold text-slate-950">El más elegido</span>}
               <h3 className="text-lg font-bold">{p.label}</h3>
               <p className={`text-sm ${featured ? 'text-slate-300' : 'text-slate-600'}`}>{PLAN_PITCH[p.plan]}</p>
               <p className="mt-5 whitespace-nowrap">
                 <span className="text-4xl font-extrabold lg:text-3xl xl:text-4xl">{p.priceCop ? fmtCop(p.priceCop) : '$0'}</span>
                 <span className={`text-sm ${featured ? 'text-slate-400' : 'text-slate-500'}`}> /mes</span>
               </p>
-              <ul className="mt-5 flex-1 space-y-2 text-sm">
-                <li className="flex items-center gap-2 font-semibold"><Check size={16} className="text-teal-500" /> Hasta {p.assetLimit.toLocaleString('es-CO')} activos</li>
-                {IN_EVERY_PLAN.map((x) => (
-                  <li key={x} className="flex items-center gap-2"><Check size={16} className="text-teal-500" /> {x}</li>
-                ))}
-              </ul>
+              <PlanContents plan={p.plan} assetLimit={p.assetLimit} featured={featured} />
               {offer.signupOpen && (
-                <a href="/registro" className={`mt-6 rounded-xl px-4 py-2.5 text-center font-semibold ${featured ? 'bg-teal-400 text-slate-950 hover:bg-teal-300' : 'bg-slate-100 hover:bg-slate-200'}`}>
+                <a href="/registro" className={`mt-6 rounded-xl px-4 py-2.5 text-center font-semibold ${featured ? 'bg-turquesa-400 text-slate-950 hover:bg-turquesa-300' : 'bg-slate-100 hover:bg-slate-200'}`}>
                   {p.plan === 'gratis' ? 'Crear cuenta' : 'Probar gratis'}
                 </a>
               )}
@@ -414,6 +407,29 @@ function Pricing({ offer }: { offer: PublicPlans }) {
       </div>
       <p className="mt-6 text-center text-sm text-slate-500">Pagos con tarjeta o PSE. Precios en pesos colombianos.</p>
     </Section>
+  );
+}
+
+function PlanContents({ plan, assetLimit, featured }: { plan: Plan; assetLimit: number; featured: boolean }) {
+  const { heading, opens, limits } = planIncludes(plan);
+  const muted = featured ? 'text-slate-300' : 'text-slate-600';
+  return (
+    <div className="mt-5 flex-1 space-y-4 text-sm">
+      <ul className="space-y-1.5">
+        <li className="flex items-center gap-2 font-semibold"><Check size={16} className="shrink-0 text-turquesa-500" aria-hidden /> Hasta {assetLimit.toLocaleString('es-CO')} activos</li>
+        {limits.map((x) => (
+          <li key={x} className="flex items-center gap-2"><Check size={16} className="shrink-0 text-turquesa-500" aria-hidden /> {x}</li>
+        ))}
+      </ul>
+      <div>
+        <p className={`mb-1.5 text-xs font-semibold uppercase tracking-wide ${muted}`}>{heading}</p>
+        <ul className="space-y-1.5">
+          {opens.map((x) => (
+            <li key={x} className="flex items-start gap-2"><Check size={16} className="mt-0.5 shrink-0 text-turquesa-500" aria-hidden /> {x}</li>
+          ))}
+        </ul>
+      </div>
+    </div>
   );
 }
 
@@ -453,9 +469,9 @@ function Download({ apps }: { apps: PublicPlans['apps'] }) {
   return (
     <section id="app" className="scroll-mt-16 bg-slate-950 text-white">
       <div className="relative mx-auto max-w-6xl overflow-hidden px-4 py-20 md:px-6">
-        <div aria-hidden className="pointer-events-none absolute left-1/2 top-0 h-80 w-80 -translate-x-1/2 rounded-full bg-teal-500/25 blur-3xl" />
+        <div aria-hidden className="pointer-events-none absolute left-1/2 top-0 h-80 w-80 -translate-x-1/2 rounded-full bg-turquesa-500/25 blur-3xl" />
         <div className="relative mx-auto max-w-2xl text-center">
-          <p className="text-sm font-semibold uppercase tracking-widest text-teal-300">App móvil</p>
+          <p className="text-sm font-semibold uppercase tracking-widest text-turquesa-300">App móvil</p>
           <h2 className="mt-2 text-3xl font-extrabold tracking-tight md:text-4xl">Tu inventario en el bolsillo</h2>
           <p className="mt-4 text-lg text-slate-300">
             Escanea con la cámara, presta sin internet y recibe los avisos en tu iPhone o tu Android.
@@ -475,7 +491,7 @@ function Download({ apps }: { apps: PublicPlans['apps'] }) {
             { icon: KeyRound, t: 'Entra con Face ID o huella' },
           ].map(({ icon: Icon, t }) => (
             <div key={t} className="flex items-center gap-3 rounded-2xl border border-white/10 bg-white/5 p-4">
-              <Icon size={20} className="shrink-0 text-teal-300" /> {t}
+              <Icon size={20} className="shrink-0 text-turquesa-300" /> {t}
             </div>
           ))}
         </div>
@@ -505,13 +521,13 @@ function Faq() {
 function Cta({ signup }: { signup: boolean }) {
   return (
     <section className="px-4 pb-20 md:px-6">
-      <div className="relative mx-auto max-w-6xl overflow-hidden rounded-3xl bg-gradient-to-br from-teal-600 via-teal-700 to-slate-900 px-6 py-14 text-center text-white md:px-12">
+      <div className="relative mx-auto max-w-6xl overflow-hidden rounded-3xl bg-gradient-to-br from-turquesa-600 via-turquesa-700 to-slate-900 px-6 py-14 text-center text-white md:px-12">
         <div aria-hidden className="pointer-events-none absolute -right-20 -top-20 h-72 w-72 rounded-full bg-white/10 blur-2xl" />
         <h2 className="relative text-3xl font-extrabold tracking-tight md:text-4xl">Deja de perder equipos hoy mismo</h2>
-        <p className="relative mx-auto mt-3 max-w-xl text-teal-50">Crea tu cuenta en un minuto y presta tu primer activo con el celular.</p>
+        <p className="relative mx-auto mt-3 max-w-xl text-turquesa-50">Crea tu cuenta en un minuto y presta tu primer activo con el celular.</p>
         <div className="relative mt-8 flex flex-wrap justify-center gap-3">
           {signup && (
-            <a href="/registro" className="inline-flex items-center gap-2 rounded-xl bg-white px-5 py-3 font-semibold text-teal-800 hover:bg-teal-50">
+            <a href="/registro" className="inline-flex items-center gap-2 rounded-xl bg-white px-5 py-3 font-semibold text-turquesa-800 hover:bg-turquesa-50">
               Empieza gratis <ArrowRight size={18} />
             </a>
           )}

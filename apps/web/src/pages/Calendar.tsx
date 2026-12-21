@@ -4,7 +4,8 @@ import type { AssetCategory, Loan, Reservation } from '@kustodia/shared';
 import type { Route } from '../App';
 import { api, qs } from '../lib/api';
 import { calendarItems, itemsOn, monthDays, sameDay, toLocalInput, type CalendarItem } from '../lib/calendar';
-import { Alert, Button, Card, Empty, Field, inputCls, PageHeader, useLoad } from '../ui';
+import { Alert, Button, Card, Empty, Field, inputCls, LockedButton, PageHeader, useLoad, confirmDialog } from '../ui';
+import { usePlan } from '../lib/plan';
 import { AssetPick, BorrowerPick, type Picked } from './Pickers';
 
 const WEEK = ['Lun', 'Mar', 'Mié', 'Jue', 'Vie', 'Sáb', 'Dom'];
@@ -13,7 +14,8 @@ const dayFmt = new Intl.DateTimeFormat('es-CO', { weekday: 'long', day: 'numeric
 const timeFmt = new Intl.DateTimeFormat('es-CO', { day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' });
 const chip = (i: CalendarItem) => (i.overdue ? 'bg-rose-100 text-rose-800' : i.kind === 'reserva' ? 'bg-brand-100 text-brand-800' : 'bg-sky-100 text-sky-800');
 
-export function CalendarPage({ go, can, asset: initial }: { go: (r: Route) => void; can: { operate: boolean }; asset?: Picked }) {
+export function CalendarPage({ go, can, asset: initial }: { go: (r: Route) => void; can: { operate: boolean; manage: boolean }; asset?: Picked }) {
+  const withReservations = usePlan().has('reservas');
   const today = new Date();
   const [month, setMonth] = useState(() => new Date(today.getFullYear(), today.getMonth(), 1));
   const [day, setDay] = useState(() => new Date(today.getFullYear(), today.getMonth(), today.getDate()));
@@ -34,7 +36,7 @@ export function CalendarPage({ go, can, asset: initial }: { go: (r: Route) => vo
   const move = (n: number) => setMonth(new Date(month.getFullYear(), month.getMonth() + n, 1));
 
   async function cancel(id: string) {
-    if (!confirm('¿Cancelar esta reserva?')) return;
+    if (!(await confirmDialog('¿Cancelar esta reserva?'))) return;
     try {
       await api(`/reservations/${id}/cancel`, { body: {} });
       setError(null);
@@ -47,16 +49,22 @@ export function CalendarPage({ go, can, asset: initial }: { go: (r: Route) => vo
   return (
     <>
       <PageHeader
-        title="Reservas"
+        title="Calendario"
+        description="Préstamos por vencer y reservas, día por día."
         actions={
-          can.operate && (
+          can.operate &&
+          (withReservations ? (
             <Button onClick={() => setCreating(!creating)}>
               <Plus size={16} /> Reservar
             </Button>
-          )
+          ) : (
+            <LockedButton feature="reservas" manage={can.manage}>
+              Reservar
+            </LockedButton>
+          ))
         }
       />
-      {creating && (
+      {creating && withReservations && (
         <NewReservation
           day={day}
           asset={asset}
@@ -96,7 +104,7 @@ export function CalendarPage({ go, can, asset: initial }: { go: (r: Route) => vo
                   key={d.getTime()}
                   onClick={() => setDay(d)}
                   aria-label={`${dayFmt.format(d)}, ${on.length} ocupaciones`}
-                  className={`flex min-h-14 min-w-0 flex-col items-stretch gap-0.5 p-1 text-left md:min-h-24 ${sameDay(d, day) ? 'bg-brand-50 ring-2 ring-inset ring-brand-600' : 'bg-white hover:bg-slate-50'} ${d.getMonth() !== month.getMonth() ? 'text-slate-400' : ''}`}
+                  className={`flex min-h-14 min-w-0 flex-col items-stretch gap-0.5 p-1 text-left md:min-h-24 ${sameDay(d, day) ? 'bg-brand-50 ring-2 ring-inset ring-brand-600' : 'bg-white hover:bg-slate-50'} ${d.getMonth() !== month.getMonth() ? 'text-slate-500' : ''}`}
                 >
                   <span className={`text-xs ${sameDay(d, today) ? 'grid h-5 w-5 place-items-center rounded-full bg-brand-700 font-bold text-white' : ''}`}>{d.getDate()}</span>
                   {on.slice(0, 3).map((i) => (
@@ -126,7 +134,7 @@ export function CalendarPage({ go, can, asset: initial }: { go: (r: Route) => vo
                   <button className="font-medium text-brand-700" onClick={() => go({ page: 'activos', id: i.assetId })}>{i.assetName}</button>
                   <span className={`ml-2 rounded px-1.5 text-xs ${chip(i)}`}>{i.overdue ? 'Vencido' : i.kind === 'reserva' ? 'Reserva' : 'Préstamo'}</span>
                   <div className="text-xs text-slate-500">{i.borrowerName} · {timeFmt.format(i.start)} – {i.overdue ? 'sin devolver' : timeFmt.format(i.end)}</div>
-                  {i.reservation && can.operate && (
+                  {i.reservation && can.operate && withReservations && (
                     <div className="mt-1 flex gap-1">
                       <Button
                         variant="secondary"

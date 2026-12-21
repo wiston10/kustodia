@@ -3,7 +3,7 @@ import { DoorClosed, DoorOpen, Trash2 } from 'lucide-react';
 import type { DoorResult, Locker, LockerDoor, LockerOpening, Site } from '@kustodia/shared';
 import { api } from '../lib/api';
 import { fmtDate } from '../lib/format';
-import { Alert, Button, Card, Empty, Field, inputCls, useLoad } from '../ui';
+import { Alert, Button, Card, Empty, Field, inputCls, useLoad, confirmDialog } from '../ui';
 import { Once } from './Integrations';
 import { AssetPick } from './Pickers';
 
@@ -51,14 +51,14 @@ export function LockersCard({ sites, manage }: { sites: Site[]; manage: boolean 
         <section key={l.id}>
           <div className="mb-2 flex items-center justify-between gap-2">
             <h3 className="font-medium">{l.name} <span className="font-normal text-slate-500">· {l.siteName}{l.driver === 'simulado' ? ' · simulado' : ''}</span></h3>
-            {manage && <Button variant="ghost" aria-label={`Borrar ${l.name}`} onClick={() => confirm(`¿Borrar el locker ${l.name} y su registro de aperturas?`) && run(() => api(`/lockers/${l.id}`, { method: 'DELETE' }))}><Trash2 size={16} /></Button>}
+            {manage && <Button variant="ghost" aria-label={`Borrar ${l.name}`} onClick={async () => (await confirmDialog(`¿Borrar el locker ${l.name} y su registro de aperturas?`)) && run(() => api(`/lockers/${l.id}`, { method: 'DELETE' }))}><Trash2 size={16} /></Button>}
           </div>
           <ul className="grid gap-2 sm:grid-cols-2 lg:grid-cols-3">
             {l.doors.map((d) => (
               <li key={d.id} className="space-y-2 rounded-lg border border-slate-200 p-3">
                 <div className="flex items-center justify-between">
                   <span className="flex items-center gap-2 font-medium">{d.full || !d.assetId ? <DoorClosed size={16} /> : <DoorOpen size={16} />} Puerta {d.number}</span>
-                  <Button variant="ghost" className="px-2 py-1" onClick={() => confirm(`¿Abrir la puerta ${d.number} de ${l.name}?`) && open(d)}>Abrir</Button>
+                  <Button variant="ghost" className="px-2 py-1" onClick={async () => (await confirmDialog(`¿Abrir la puerta ${d.number} de ${l.name}?`)) && open(d)}>Abrir</Button>
                 </div>
                 {d.assetId ? (
                   <div className="flex items-center justify-between gap-2">

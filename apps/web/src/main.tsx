@@ -6,6 +6,7 @@ import { PlatformApp } from './pages/Platform';
 import { PublicPolicy } from './pages/Privacy';
 import { PortalApp } from './pages/Portal';
 import { API_BASE } from './lib/api';
+import { DialogHost, Toaster } from './ui';
 import './index.css';
 
 const path = window.location.pathname;
@@ -14,6 +15,8 @@ const root = path.startsWith('/plataforma') ? <PlatformApp /> : path.startsWith(
 createRoot(document.getElementById('root')!).render(
   <StrictMode>
     {root}
+    <DialogHost />
+    <Toaster />
   </StrictMode>
 );
 

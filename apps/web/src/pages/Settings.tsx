@@ -1,9 +1,11 @@
 import { useState } from 'react';
-import { Fingerprint, LogOut, Trash2 } from 'lucide-react';
-import type { AssetCategory, LoanPolicy, User, UserRole } from '@kustodia/shared';
+import { Fingerprint, Lock, LogOut, Trash2 } from 'lucide-react';
+import { FEATURE_LABEL, type AssetCategory, type LoanPolicy, type User, type UserRole } from '@kustodia/shared';
 import { api, type SessionInfo } from '../lib/api';
 import { biometricError, deviceName, startRegistration, useBiometricsAvailable } from '../lib/security';
-import { BillingCard } from './Billing';
+import { BillingPage } from './Billing';
+import type { Route } from '../App';
+import { SETTINGS_SECTIONS, type SettingsSection } from '../lib/router';
 import { ApiKeysCard, WebhooksCard } from './Integrations';
 import { BrandingCard } from './Branding';
 import { PrivacyCard } from './Privacy';
@@ -11,38 +13,103 @@ import { AssistantCard } from './Assistant';
 import { KiosksCard, PortalCard } from './SelfService';
 import { NotificationsCard } from './Notifications';
 import { useSites } from './Sites';
-import { Alert, Button, Card, Field, inputCls, PageHeader, useLoad } from '../ui';
+import { Alert, Button, Card, Field, Gate, inputCls, LockedCard, LockedSection, PageHeader, Tabs, tabPanelProps, useLoad, confirmDialog, explainLocked, toast } from '../ui';
+import { usePlan } from '../lib/plan';
 
 const ROLE_LABEL: Record<UserRole, string> = { owner: 'Dueño', admin: 'Administrador', operador: 'Operador', consulta: 'Consulta' };
 
-export function SettingsPage({ info, onChange, onLogout }: { info: SessionInfo; onChange: (s: SessionInfo) => void; onLogout: () => void }) {
+const SECTION_LABEL: Record<SettingsSection, string> = {
+  organizacion: 'Organización',
+  equipo: 'Equipo',
+  plan: 'Plan y facturación',
+  integraciones: 'Integraciones',
+  seguridad: 'Seguridad',
+  privacidad: 'Privacidad',
+};
+/** Lo que ven el dueño y los administradores; los demás roles solo ven su organización (en lectura) y su seguridad. */
+const MANAGER_ONLY: SettingsSection[] = ['equipo', 'plan', 'integraciones', 'privacidad'];
+
+export function SettingsPage({
+  info,
+  section,
+  go,
+  onChange,
+  onLogout,
+}: {
+  info: SessionInfo;
+  section?: SettingsSection;
+  go: (r: Route) => void;
+  onChange: (s: SessionInfo) => void;
+  onLogout: () => void;
+}) {
+  const { has } = usePlan();
   const isOwner = info.user.role === 'owner';
   const canManage = isOwner || info.user.role === 'admin';
+  const allowed = SETTINGS_SECTIONS.filter((k) => canManage || !MANAGER_ONLY.includes(k));
+  const current = section && allowed.includes(section) ? section : allowed[0];
   return (
     <>
       <PageHeader
         title="Ajustes"
+        description={info.org.name}
         actions={
           <Button variant="secondary" onClick={onLogout}>
             <LogOut size={16} /> Salir
           </Button>
         }
       />
-      <div className="grid gap-4 md:grid-cols-2">
-        {canManage && <BillingCard info={info} onChange={onChange} />}
-        <PolicyCard info={info} editable={isOwner} onChange={onChange} />
-        {canManage && <NotificationsCard />}
-        <BiometricsCard />
-        <SessionsCard onLogout={onLogout} />
-        {canManage && <CategoriesCard />}
-        {canManage && <TeamCard isOwner={isOwner} />}
-        {canManage && <AssistantCard />}
-        {canManage && <PortalCard />}
-        {canManage && <KiosksCard />}
-        {canManage && <BrandingCard info={info} onChange={onChange} />}
-        {canManage && <PrivacyCard />}
-        {canManage && <ApiKeysCard />}
-        {canManage && <WebhooksCard />}
+      <Tabs
+        label="Secciones de ajustes"
+        idBase="ajustes"
+        items={allowed.map((k) => ({ key: k, label: SECTION_LABEL[k] }))}
+        value={current}
+        onChange={(k) => go({ page: 'ajustes', section: k })}
+      />
+      <div {...tabPanelProps('ajustes', current)} className="outline-none">
+        {current === 'organizacion' && (
+          <div className="grid gap-4 md:grid-cols-2">
+            <PolicyCard info={info} editable={isOwner} onChange={onChange} />
+            {canManage && <CategoriesCard />}
+            {canManage && (
+              <Gate feature="marca_blanca" manage>
+                <BrandingCard info={info} onChange={onChange} />
+              </Gate>
+            )}
+            {canManage && <NotificationsCard />}
+          </div>
+        )}
+        {current === 'equipo' && <TeamCard isOwner={isOwner} />}
+        {current === 'plan' && <BillingPage info={info} onChange={onChange} />}
+        {current === 'integraciones' && (
+          <div className="grid gap-4 md:grid-cols-2">
+            <Gate feature="asistente" manage>
+              <AssistantCard />
+            </Gate>
+            {has('autoservicio') ? (
+              <>
+                <PortalCard />
+                <KiosksCard />
+              </>
+            ) : (
+              <LockedCard feature="autoservicio" manage />
+            )}
+            {has('api_webhooks') ? (
+              <>
+                <ApiKeysCard />
+                <WebhooksCard />
+              </>
+            ) : (
+              <LockedCard feature="api_webhooks" manage />
+            )}
+          </div>
+        )}
+        {current === 'seguridad' && (
+          <div className="grid gap-4 md:grid-cols-2">
+            <BiometricsCard />
+            <SessionsCard onLogout={onLogout} />
+          </div>
+        )}
+        {current === 'privacidad' && (has('habeas_data') ? <PrivacyCard /> : <LockedSection feature="habeas_data" manage />)}
       </div>
     </>
   );
@@ -95,15 +162,18 @@ function PolicyCard({ info, editable, onChange }: { info: SessionInfo; editable:
   );
 }
 
+/** Reglas por categoría y la sección del plan que las abre. Sin la sección se ven con candado y no se pueden encender. */
 const RULES = [
-  ['requiresPhotos', 'Fotos'],
-  ['requiresSignature', 'Firma'],
-  ['requiresPersonPhoto', 'Foto de quien recoge'],
-  ['requiresApproval', 'Visto bueno'],
+  ['requiresPhotos', 'Fotos', 'fotos_firmas'],
+  ['requiresSignature', 'Firma', 'fotos_firmas'],
+  ['requiresPersonPhoto', 'Foto de quien recoge', 'fotos_firmas'],
+  ['requiresApproval', 'Visto bueno', 'solicitudes'],
 ] as const;
 const NO_RULES = { requiresPhotos: false, requiresSignature: false, requiresPersonPhoto: false, requiresApproval: false };
 
 function CategoriesCard() {
+  const { has } = usePlan();
+  const lockedRules = [...new Set(RULES.filter(([, , feat]) => !has(feat)).map(([, , feat]) => feat))];
   const cats = useLoad(() => api<{ items: AssetCategory[] }>('/categories'));
   const [f, setF] = useState({ name: '', defaultLoanHours: 24, ...NO_RULES });
   const [error, setError] = useState<string | null>(null);
@@ -136,9 +206,11 @@ function CategoriesCard() {
             <span>{c.name}</span>
             <span className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-slate-500">
               {c.defaultLoanHours >= 48 ? `${Math.round(c.defaultLoanHours / 24)} días` : `${c.defaultLoanHours} h`}
-              {RULES.map(([k, label]) => (
-                <label key={k} className="flex items-center gap-1">
-                  <input type="checkbox" checked={c[k]} onChange={(e) => update(c.id, { [k]: e.target.checked })} /> {label}
+              {RULES.map(([k, label, feat]) => (
+                <label key={k} className={`flex items-center gap-1 ${has(feat) ? '' : 'text-ink-subtle'}`}>
+                  {/* Una regla cerrada se puede apagar, pero no encender */}
+                  <input type="checkbox" checked={c[k]} disabled={!has(feat) && !c[k]} onChange={(e) => update(c.id, { [k]: e.target.checked })} /> {label}
+                  {!has(feat) && <Lock size={11} aria-label="No incluido en tu plan" />}
                 </label>
               ))}
             </span>
@@ -146,10 +218,10 @@ function CategoriesCard() {
         ))}
       </ul>
       <form onSubmit={add} className="grid grid-cols-3 gap-2">
-        <input className={`${inputCls} col-span-3`} placeholder="Nueva categoría" required value={f.name} onChange={(e) => setF({ ...f, name: e.target.value })} />
+        <input className={`${inputCls} col-span-3`} aria-label="Nueva categoría" placeholder="Nueva categoría" required value={f.name} onChange={(e) => setF({ ...f, name: e.target.value })} />
         <input className={inputCls} type="number" min={1} title="Horas de préstamo" value={f.defaultLoanHours} onChange={(e) => setF({ ...f, defaultLoanHours: Number(e.target.value) })} />
         <div className="col-span-2 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs">
-          {RULES.map(([k, label]) => (
+          {RULES.filter(([, , feat]) => has(feat)).map(([k, label]) => (
             <label key={k} className="flex items-center gap-1">
               <input type="checkbox" checked={f[k]} onChange={(e) => setF({ ...f, [k]: e.target.checked })} /> {label}
             </label>
@@ -157,6 +229,15 @@ function CategoriesCard() {
         </div>
         <Button className="col-span-3">Agregar</Button>
       </form>
+      {lockedRules.length > 0 && (
+        <div className="mt-2 flex flex-wrap gap-2">
+          {lockedRules.map((feat) => (
+            <button key={feat} type="button" onClick={() => explainLocked(feat, true)} className="inline-flex items-center gap-1 text-xs font-medium text-brand-700 underline">
+              <Lock size={12} aria-hidden /> {FEATURE_LABEL[feat]}: ver plan
+            </button>
+          ))}
+        </div>
+      )}
       {error && <div className="mt-2"><Alert>{error}</Alert></div>}
     </Card>
   );
@@ -189,10 +270,11 @@ function TeamCard({ isOwner }: { isOwner: boolean }) {
     }
   }
   async function logoutUser(u: User) {
-    if (!confirm(`¿Cerrar las sesiones abiertas de ${u.name}? Tendrá que volver a entrar en todos sus equipos.`)) return;
+    if (!(await confirmDialog(`¿Cerrar las sesiones abiertas de ${u.name}? Tendrá que volver a entrar en todos sus equipos.`))) return;
     try {
       await api(`/users/${u.id}/logout-all`, { body: {} });
       setError(null);
+      toast(`Se cerraron las sesiones de ${u.name}.`);
     } catch (err) {
       setError((err as Error).message);
     }
@@ -204,7 +286,7 @@ function TeamCard({ isOwner }: { isOwner: boolean }) {
         {users.data?.items.map((u) => (
           <li key={u.id} className="flex items-center justify-between py-1.5">
             <div>
-              <div className={u.isActive ? '' : 'text-slate-400 line-through'}>{u.name}</div>
+              <div className={u.isActive ? '' : 'text-slate-500 line-through'}>{u.name}</div>
               <div className="text-xs text-slate-500">
                 {u.email} · {ROLE_LABEL[u.role]}
               </div>
@@ -237,14 +319,14 @@ function TeamCard({ isOwner }: { isOwner: boolean }) {
         ))}
       </ul>
       <form onSubmit={add} className="grid grid-cols-2 gap-2">
-        <input className={inputCls} placeholder="Nombre" required value={f.name} onChange={(e) => setF({ ...f, name: e.target.value })} />
-        <input className={inputCls} placeholder="Correo" type="email" required value={f.email} onChange={(e) => setF({ ...f, email: e.target.value })} />
-        <select className={inputCls} value={f.role} onChange={(e) => setF({ ...f, role: e.target.value })}>
+        <input className={inputCls} aria-label="Nombre" placeholder="Nombre" required value={f.name} onChange={(e) => setF({ ...f, name: e.target.value })} />
+        <input className={inputCls} aria-label="Correo" placeholder="Correo" type="email" required value={f.email} onChange={(e) => setF({ ...f, email: e.target.value })} />
+        <select className={inputCls} aria-label="Rol" value={f.role} onChange={(e) => setF({ ...f, role: e.target.value })}>
           <option value="operador">Operador (presta y recibe)</option>
           <option value="consulta">Consulta (solo ver)</option>
           {isOwner && <option value="admin">Administrador</option>}
         </select>
-        <input className={inputCls} placeholder="Contraseña inicial" type="password" required value={f.password} onChange={(e) => setF({ ...f, password: e.target.value })} />
+        <input className={inputCls} aria-label="Contraseña inicial" placeholder="Contraseña inicial" type="password" required value={f.password} onChange={(e) => setF({ ...f, password: e.target.value })} />
         <Button className="col-span-2">Agregar al equipo</Button>
       </form>
       {error && <div className="mt-2"><Alert>{error}</Alert></div>}
@@ -325,7 +407,7 @@ function BiometricsCard() {
 function SessionsCard({ onLogout }: { onLogout: () => void }) {
   const [error, setError] = useState<string | null>(null);
   async function logoutAll() {
-    if (!confirm('¿Cerrar tu sesión en todos los equipos, incluido este? Tendrás que volver a entrar.')) return;
+    if (!(await confirmDialog('¿Cerrar tu sesión en todos los equipos, incluido este? Tendrás que volver a entrar.'))) return;
     try {
       await api('/auth/logout-all', { body: {} });
       onLogout();

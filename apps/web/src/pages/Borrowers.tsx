@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { ArrowLeft, IdCard, Lock, Plus, Printer, Upload } from 'lucide-react';
+import { ArrowLeft, IdCard, Lock, Plus, Printer, Upload, Users } from 'lucide-react';
 import { borrowerQrText, SECTOR_TEMPLATES, type Borrower, type Loan, type Organization, type Sanction } from '@kustodia/shared';
 import type { Route } from '../App';
 import { api, qs } from '../lib/api';
@@ -9,7 +9,8 @@ import { PersonPrivacy } from './Privacy';
 import { BorrowerRisk } from './Insights';
 import { PortalAccess } from './SelfService';
 import { CardReader } from './PersonFromCard';
-import { Alert, Button, Card, Empty, Field, inputCls, PageHeader, QrImage, useLoad } from '../ui';
+import { Alert, Badge, Button, Card, DataTable, Empty, EmptyState, Field, inputCls, PageHeader, QrImage, useLoad, confirmDialog, promptDialog, LockedButton } from '../ui';
+import { usePlan } from '../lib/plan';
 
 type Can = { manage: boolean; operate: boolean };
 
@@ -19,6 +20,7 @@ export function BorrowersPage({ id, go, can, org }: { id?: string; go: (r: Route
 }
 
 function BorrowerList({ go, can, label, groupLabel }: { go: (r: Route) => void; can: Can; label: string; groupLabel: string }) {
+  const withImport = usePlan().has('importacion');
   const [search, setSearch] = useState('');
   const [blocked, setBlocked] = useState(false);
   const [creating, setCreating] = useState(false);
@@ -46,11 +48,16 @@ function BorrowerList({ go, can, label, groupLabel }: { go: (r: Route) => void; 
         title="Personas"
         actions={
           <>
-            {can.manage && (
-              <Button variant="secondary" onClick={() => setImporting(!importing)}>
-                <Upload size={16} /> Importar
-              </Button>
-            )}
+            {can.manage &&
+              (withImport ? (
+                <Button variant="secondary" onClick={() => setImporting(!importing)}>
+                  <Upload size={16} /> Importar
+                </Button>
+              ) : (
+                <LockedButton feature="importacion" manage>
+                  Importar
+                </LockedButton>
+              ))}
             {can.operate && (
               <Button variant="secondary" onClick={() => setReading(!reading)}>
                 <IdCard size={16} /> Leer carnet
@@ -66,7 +73,7 @@ function BorrowerList({ go, can, label, groupLabel }: { go: (r: Route) => void; 
       />
       {msg && <div className="mb-3"><Alert kind={msg.kind}>{msg.text}</Alert></div>}
       {reading && <div className="mb-4"><CardReader groupLabel={groupLabel} onPerson={(p) => p.id && go({ page: 'personas', id: p.id })} onClose={() => setReading(false)} /></div>}
-      {importing && <ImportPanel kind="personas" onClose={() => setImporting(false)} onDone={list.reload} />}
+      {importing && withImport && <ImportPanel kind="personas" onClose={() => setImporting(false)} onDone={list.reload} />}
       {creating && (
         <Card className="mb-4">
           <form onSubmit={create} className="grid gap-3 md:grid-cols-3">
@@ -92,41 +99,59 @@ function BorrowerList({ go, can, label, groupLabel }: { go: (r: Route) => void; 
         </Card>
       )}
       <div className="mb-3 flex gap-2">
-        <input className={inputCls} placeholder="Buscar por nombre, código o grupo" value={search} onChange={(e) => setSearch(e.target.value)} />
+        <input className={inputCls} type="search" aria-label="Buscar personas" placeholder="Buscar por nombre, código o grupo" value={search} onChange={(e) => setSearch(e.target.value)} />
         <label className="flex items-center gap-2 whitespace-nowrap text-sm">
           <input type="checkbox" checked={blocked} onChange={(e) => setBlocked(e.target.checked)} /> Solo bloqueados
         </label>
       </div>
       <Card className="p-0">
-        {list.data?.items.length === 0 && <Empty>No hay personas registradas.</Empty>}
-        <ul className="divide-y divide-slate-100">
-          {list.data?.items.map((b) => (
-            <li key={b.id}>
-              <button className="flex w-full items-center justify-between px-4 py-3 text-left hover:bg-slate-50" onClick={() => go({ page: 'personas', id: b.id })}>
-                <div>
-                  <div className="font-medium">{b.fullName}</div>
-                  <div className="text-xs text-slate-500">
-                    {b.code} {b.groupName ? `· ${b.groupName}` : ''}
-                  </div>
-                </div>
-                <div className="flex items-center gap-2 text-xs">
-                  {b.openLoans ? <span className="rounded-full bg-sky-100 px-2 py-0.5 text-sky-800">{b.openLoans} en préstamo</span> : null}
-                  {b.blockedUntil && (
-                    <span className="flex items-center gap-1 rounded-full bg-rose-100 px-2 py-0.5 text-rose-800">
-                      <Lock size={12} /> Bloqueado
-                    </span>
-                  )}
-                </div>
-              </button>
-            </li>
-          ))}
-        </ul>
+        <DataTable
+          caption={label}
+          rows={list.data?.items}
+          rowKey={(b) => b.id}
+          onRowClick={(b) => go({ page: 'personas', id: b.id })}
+          rowLabel={(b) => `Abrir a ${b.fullName}`}
+          initialSort={{ key: 'nombre', dir: 'asc' }}
+          empty={
+            <EmptyState icon={Users} title={search || blocked ? 'Nadie coincide' : 'No hay personas registradas'}>
+              {search || blocked ? 'Prueba con otra búsqueda.' : 'Agrégalas una por una, leyendo su carnet o importando un Excel.'}
+            </EmptyState>
+          }
+          columns={[
+            {
+              key: 'nombre',
+              header: 'Nombre',
+              sort: (b) => b.fullName,
+              cell: (b) => (
+                <>
+                  <span className="font-medium">{b.fullName}</span>
+                  <span className="block text-xs text-ink-subtle">{b.code}</span>
+                </>
+              ),
+            },
+            { key: 'grupo', header: groupLabel, sort: (b) => b.groupName ?? '', cell: (b) => b.groupName ?? '—', hideOnMobile: true },
+            { key: 'contacto', header: 'Contacto', cell: (b) => <span className="text-xs">{b.email ?? b.phone ?? '—'}</span>, hideOnMobile: true },
+            {
+              key: 'estado',
+              header: 'Estado',
+              sort: (b) => (b.blockedUntil ? 2 : b.openLoans ? 1 : 0),
+              cell: (b) => (
+                <span className="flex flex-wrap gap-1">
+                  {b.openLoans ? <Badge tone="info">{b.openLoans} en préstamo</Badge> : null}
+                  {b.blockedUntil && <Badge tone="danger" icon={<Lock size={12} aria-hidden />}>Bloqueado</Badge>}
+                  {!b.openLoans && !b.blockedUntil && <span className="text-xs text-ink-subtle">—</span>}
+                </span>
+              ),
+            },
+          ]}
+        />
       </Card>
     </>
   );
 }
 
 function BorrowerDetail({ id, go, can }: { id: string; go: (r: Route) => void; can: Can }) {
+  const { has } = usePlan();
   const d = useLoad(() => api<{ borrower: Borrower; loans: Loan[]; sanctions: Sanction[] }>(`/borrowers/${id}`), [id]);
   const [msg, setMsg] = useState<string | null>(null);
   async function act(path: string, body?: unknown, method = 'POST') {
@@ -169,7 +194,7 @@ function BorrowerDetail({ id, go, can }: { id: string; go: (r: Route) => void; c
             <div className="text-slate-600">
               Carnet {b.cardCode}{' '}
               {can.operate && (
-                <button className="no-print font-medium text-brand-700 underline" onClick={() => confirm('¿Quitar este carnet? La persona seguirá registrada.') && act(`/borrowers/${b.id}`, { cardCode: null }, 'PATCH')}>
+                <button className="no-print font-medium text-brand-700 underline" onClick={async () => (await confirmDialog('¿Quitar este carnet? La persona seguirá registrada.')) && act(`/borrowers/${b.id}`, { cardCode: null }, 'PATCH')}>
                   Quitar
                 </button>
               )}
@@ -177,17 +202,18 @@ function BorrowerDetail({ id, go, can }: { id: string; go: (r: Route) => void; c
           )}
           {can.manage && (
             <div className="no-print flex flex-wrap gap-2">
-              <Button variant="secondary" onClick={() => { const days = Number(prompt('¿Cuántos días de bloqueo?', '7')); const reason = days && prompt('Motivo'); if (days && reason) act('/sanctions', { borrowerId: b.id, kind: 'bloqueo', reason, days }); }}>
+              <Button variant="secondary" onClick={async () => { const r = await promptDialog({ title: `Bloquear a ${b.fullName}`, description: 'No podrá recibir préstamos mientras dure el bloqueo.', fields: [{ name: 'days', label: 'Días de bloqueo', type: 'number', defaultValue: '7', min: 1, required: true }, { name: 'reason', label: 'Motivo', required: true }], confirmLabel: 'Bloquear', danger: true }); if (r) act('/sanctions', { borrowerId: b.id, kind: 'bloqueo', reason: r.reason, days: Number(r.days) }); }}>
                 <Lock size={16} /> Bloquear
               </Button>
-              <Button variant="secondary" onClick={() => { const reason = prompt('Motivo de la advertencia'); if (reason) act('/sanctions', { borrowerId: b.id, kind: 'advertencia', reason }); }}>
+              <Button variant="secondary" onClick={async () => { const r = await promptDialog({ title: `Advertencia para ${b.fullName}`, fields: [{ name: 'reason', label: 'Motivo de la advertencia', required: true }], confirmLabel: 'Registrar advertencia' }); if (r) act('/sanctions', { borrowerId: b.id, kind: 'advertencia', reason: r.reason }); }}>
                 Advertencia
               </Button>
             </div>
           )}
-          {can.operate && <BorrowerRisk id={b.id} />}
-          {can.operate && b.isActive && <PortalAccess borrowerId={b.id} />}
-          {can.operate && b.code.startsWith('ANON-') === false && <PersonPrivacy id={b.id} name={b.fullName} manage={can.manage} onChange={d.reload} />}
+          {/* Piezas de secciones del plan: si no están incluidas no se muestran (la ficha sigue completa) */}
+          {can.operate && has('inteligencia') && <BorrowerRisk id={b.id} />}
+          {can.operate && b.isActive && has('autoservicio') && <PortalAccess borrowerId={b.id} />}
+          {can.operate && has('habeas_data') && b.code.startsWith('ANON-') === false && <PersonPrivacy id={b.id} name={b.fullName} manage={can.manage} onChange={d.reload} />}
           {msg && <Alert>{msg}</Alert>}
           <div>
             <h3 className="mb-1 font-semibold">Sanciones</h3>

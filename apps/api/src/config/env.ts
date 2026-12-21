@@ -47,6 +47,12 @@ const schema = z.object({
   /** Enlaces de la app publicada, para los botones de descarga de la página principal. */
   APP_STORE_URL: z.string().url().startsWith('https://').optional(),
   PLAY_STORE_URL: z.string().url().startsWith('https://').optional(),
+  /** Botón «Contactar ventas» de Plan y facturación: mailto:ventas@… o un enlace https (WhatsApp, formulario). Vacío = sin botón. */
+  SALES_CONTACT_URL: z
+    .string()
+    .trim()
+    .refine((u) => /^mailto:[^\s@]+@[^\s@]+$/.test(u) || /^https:\/\/\S+$/.test(u), 'SALES_CONTACT_URL debe ser mailto:correo o un enlace https://')
+    .optional(),
   BILLING_SIMULATED: flag('false'),
   STRIPE_SECRET_KEY: optional,
   STRIPE_WEBHOOK_SECRET: optional,
@@ -99,6 +105,7 @@ export function billingConfig(c: AppConfig): BillingConfig {
     prices: parsePlanPrices(c.PLAN_PRICES_COP),
     simulated: c.BILLING_SIMULATED,
     storeLinks: { ios: c.APP_STORE_URL, android: c.PLAY_STORE_URL },
+    salesContact: c.SALES_CONTACT_URL,
     ...(c.STRIPE_SECRET_KEY ? { stripe: { secretKey: c.STRIPE_SECRET_KEY, webhookSecret: c.STRIPE_WEBHOOK_SECRET } } : {}),
     ...(c.WOMPI_PUBLIC_KEY && c.WOMPI_INTEGRITY_SECRET
       ? { wompi: { publicKey: c.WOMPI_PUBLIC_KEY, integritySecret: c.WOMPI_INTEGRITY_SECRET, eventsSecret: c.WOMPI_EVENTS_SECRET } }

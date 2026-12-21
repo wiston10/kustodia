@@ -5,7 +5,8 @@ import type { Route } from '../App';
 import { api, apiBlob, qs } from '../lib/api';
 import { saveBlob } from '../lib/download';
 import { fmtCop, fmtDate, fmtDay } from '../lib/format';
-import { Alert, Button, Card, Empty, inputCls, PageHeader, useLoad } from '../ui';
+import { Alert, Button, Card, Empty, Gate, inputCls, LockedButton, PageHeader, useLoad } from '../ui';
+import { usePlan } from '../lib/plan';
 import { InsightsPanel } from './Insights';
 import { useSites } from './Sites';
 
@@ -33,7 +34,9 @@ export function ReportsPage({ go, can }: { go: Go; can: { manage: boolean; opera
       {tab === 'auditoria' ? (
         <Audit />
       ) : tab === 'predicciones' ? (
-        <InsightsPanel go={go} />
+        <Gate feature="inteligencia" manage={can.manage}>
+          <InsightsPanel go={go} />
+        </Gate>
       ) : (
         <>
           <div className="mb-3 flex flex-wrap gap-2">
@@ -172,6 +175,7 @@ const REPORT_HINT: Record<ReportType, string> = {
 };
 
 function Downloads({ days, siteId, manage }: { days: number; siteId: string; manage: boolean }) {
+  const { has } = usePlan();
   const [busy, setBusy] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   async function get(type: ReportType, format: 'xlsx' | 'pdf') {
@@ -195,10 +199,14 @@ function Downloads({ days, siteId, manage }: { days: number; siteId: string; man
               <div className="font-medium">{REPORT_LABEL[r]}</div>
               <div className="text-xs text-slate-500">{REPORT_HINT[r]}</div>
             </div>
+            {r === 'auditoria' && !has('auditoria_exportacion') ? (
+              <LockedButton feature="auditoria_exportacion" manage={manage}>Descargar</LockedButton>
+            ) : (
             <div className="flex gap-2">
               <Button variant="secondary" disabled={busy !== null} onClick={() => get(r, 'xlsx')}><FileSpreadsheet size={16} /> Excel</Button>
               <Button variant="secondary" disabled={busy !== null} onClick={() => get(r, 'pdf')}><FileText size={16} /> PDF</Button>
             </div>
+            )}
           </li>
         ))}
       </ul>

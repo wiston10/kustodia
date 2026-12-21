@@ -4,7 +4,8 @@ import type { Site, Transfer } from '@kustodia/shared';
 import type { Route } from '../App';
 import { api } from '../lib/api';
 import { fmtDate } from '../lib/format';
-import { Alert, Button, Card, Empty, Field, inputCls, PageHeader, useLoad } from '../ui';
+import { Alert, Button, Card, Empty, Field, inputCls, LockedCard, PageHeader, useLoad } from '../ui';
+import { usePlan } from '../lib/plan';
 import { LockersCard } from './Lockers';
 import { AssetPick, type Picked } from './Pickers';
 
@@ -19,17 +20,21 @@ export const useSites = () => useLoad(() => api<{ items: Site[] }>('/sites'));
 
 /** Sedes de la organización y traslados de activos entre ellas. */
 export function SitesPage({ go, can }: { go: (r: Route) => void; can: { manage: boolean; operate: boolean } }) {
+  const { has } = usePlan();
+  const multi = has('multisede');
   const sites = useSites();
-  const transfers = useLoad(() => api<{ items: Transfer[] }>('/transfers'));
+  // Sin varias sedes en el plan no se piden traslados (la API respondería «no incluido»)
+  const transfers = useLoad(() => (multi ? api<{ items: Transfer[] }>('/transfers') : Promise.resolve({ items: [] as Transfer[] })), [multi]);
   const [creating, setCreating] = useState(false);
   const active = sites.data?.items.filter((s) => s.isActive) ?? [];
   const refresh = () => (sites.reload(), transfers.reload());
   return (
     <>
       <PageHeader
-        title="Sedes y traslados"
+        title={multi ? 'Sedes y traslados' : 'Sede'}
         actions={
           can.operate &&
+          multi &&
           active.length > 1 && (
             <Button onClick={() => setCreating(!creating)}>
               <Truck size={16} /> Nuevo traslado
@@ -40,6 +45,7 @@ export function SitesPage({ go, can }: { go: (r: Route) => void; can: { manage: 
       {creating && <NewTransfer sites={active} onDone={() => (setCreating(false), refresh())} />}
       <div className="grid gap-4 md:grid-cols-3">
         <SitesCard sites={sites.data?.items ?? []} manage={can.manage} onChange={refresh} />
+        {multi ? (
         <Card className="md:col-span-2">
           <h2 className="mb-2 font-semibold">Traslados</h2>
           {(sites.error || transfers.error) && <Alert>{sites.error ?? transfers.error}</Alert>}
@@ -52,8 +58,21 @@ export function SitesPage({ go, can }: { go: (r: Route) => void; can: { manage: 
             ))}
           </ul>
         </Card>
+        ) : (
+          <div className="md:col-span-2">
+            <LockedCard feature="multisede" manage={can.manage} />
+          </div>
+        )}
       </div>
-      {can.operate && active.length > 0 && <LockersCard sites={active} manage={can.manage} />}
+      {can.operate &&
+        active.length > 0 &&
+        (has('lockers') ? (
+          <LockersCard sites={active} manage={can.manage} />
+        ) : (
+          <div className="mt-4">
+            <LockedCard feature="lockers" manage={can.manage} />
+          </div>
+        ))}
     </>
   );
 }
@@ -80,7 +99,7 @@ function SitesCard({ sites, manage, onChange }: { sites: Site[]; manage: boolean
       <ul className="mb-3 divide-y divide-slate-100">
         {sites.map((s) => (
           <li key={s.id} className="flex items-center justify-between gap-2 py-2">
-            <div className={s.isActive ? '' : 'text-slate-400'}>
+            <div className={s.isActive ? '' : 'text-slate-500'}>
               <div className="flex items-center gap-2 font-medium">
                 <Building2 size={14} className="shrink-0" /> {s.name}
               </div>

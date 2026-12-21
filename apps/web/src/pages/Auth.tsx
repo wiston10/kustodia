@@ -112,7 +112,7 @@ export function AuthPage({ onLogin }: { onLogin: (s: SessionInfo) => void }) {
                     {template.map((c) => {
                       const on = !skipped.includes(c);
                       return (
-                        <label key={c} className={`cursor-pointer rounded-full border px-2.5 py-1 text-xs ${on ? 'border-brand-600 bg-brand-50 text-brand-800' : 'border-slate-300 text-slate-400'}`}>
+                        <label key={c} className={`cursor-pointer rounded-full border px-2.5 py-1 text-xs ${on ? 'border-brand-600 bg-brand-50 text-brand-800' : 'border-slate-300 text-slate-500'}`}>
                           <input type="checkbox" className="mr-1 align-middle" checked={on} onChange={() => setSkipped(on ? [...skipped, c] : skipped.filter((x) => x !== c))} />
                           {c}
                         </label>
@@ -168,7 +168,7 @@ export function AuthPage({ onLogin }: { onLogin: (s: SessionInfo) => void }) {
           </form>
           {mode === 'login' && biometrics && !own && (
             <>
-              <div className="my-4 flex items-center gap-3 text-[11px] font-semibold uppercase tracking-wider text-slate-400">
+              <div className="my-4 flex items-center gap-3 text-[11px] font-semibold uppercase tracking-wider text-slate-500">
                 <span className="h-px flex-1 bg-slate-200" /> o con tu llave biométrica <span className="h-px flex-1 bg-slate-200" />
               </div>
               <Button type="button" variant="secondary" className="w-full border-brand-600 bg-brand-50 text-brand-800" disabled={busy} onClick={loginWithBiometrics}>

@@ -1,3 +1,4 @@
+import { hasFeature } from './entitlements';
 import { createHash, randomBytes, randomInt } from 'node:crypto';
 import type { FastifyInstance, FastifyRequest } from 'fastify';
 import { z } from 'zod';
@@ -26,7 +27,8 @@ export async function portalRoutes(app: FastifyInstance, { db, clock, messenger,
   const limit = { config: { rateLimit: { max: 10, timeWindow: '1 minute' } } };
   const orgBySlug = async (slug: string) => {
     const o = (await db.pool.query('SELECT id, name, slug, portal FROM organizations WHERE slug = $1 AND is_active', [slug])).rows[0];
-    return o && resolvePortal(o.portal).enabled ? o : null;
+    // Sin autoservicio en el plan, el portal no existe para el público (los datos no se tocan)
+    return o && resolvePortal(o.portal).enabled && (await hasFeature(db.pool, o.id, 'autoservicio', clock.now())) ? o : null;
   };
   const signIn = (b: { id: string; org_id: string; full_name: string }) => {
     // La hora va en el token para poder cerrar todas las sesiones de una persona

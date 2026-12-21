@@ -5,7 +5,7 @@ import type { Route } from '../App';
 import { PhotoStrip } from '../capture';
 import { api, qs } from '../lib/api';
 import { fmtDate } from '../lib/format';
-import { Alert, Button, Card, Empty, PageHeader, useLoad } from '../ui';
+import { Alert, Button, Card, Empty, PageHeader, useLoad, promptDialog } from '../ui';
 
 /** Lo que piden desde el mostrador, el portal o el kiosco, y que un administrador responde. */
 export function RequestsPage({ go, can, onChange }: { go: (r: Route) => void; can: { manage: boolean }; onChange: () => void }) {
@@ -15,8 +15,17 @@ export function RequestsPage({ go, can, onChange }: { go: (r: Route) => void; ca
   const list = useLoad(() => api<{ items: LoanRequest[] }>(`/requests${qs({ status, pageSize: 100 })}`), [status]);
 
   async function answer(r: LoanRequest, action: 'approve' | 'reject') {
-    const note = action === 'reject' ? prompt('¿Por qué la rechazas? La persona verá este motivo.') : '';
-    if (note === null) return;
+    const answerNote =
+      action === 'reject'
+        ? await promptDialog({
+            title: 'Rechazar solicitud',
+            fields: [{ name: 'note', label: '¿Por qué la rechazas?', type: 'textarea', hint: 'La persona verá este motivo.' }],
+            confirmLabel: 'Rechazar',
+            danger: true,
+          })
+        : { note: '' };
+    if (!answerNote) return;
+    const note = answerNote.note;
     setBusy(true);
     setError(null);
     try {

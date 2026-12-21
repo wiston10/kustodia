@@ -1,7 +1,7 @@
 import { Fragment, useCallback, useEffect, useState } from 'react';
 import { LogOut } from 'lucide-react';
 import { BILLING_ACTION_LABEL, FEATURE_LABEL, OVERRIDE_LABEL, type BillingChange, type EntitlementOverride, type Feature, type OverrideKind } from '@kustodia/shared';
-import { Alert, Button, Card, Field, inputCls } from '../ui';
+import { Alert, Button, Card, Field, inputCls, confirmDialog, promptDialog } from '../ui';
 import { API_BASE } from '../lib/api';
 import { DynamicCodeField, useDynamicCode } from '../lib/security';
 
@@ -72,7 +72,7 @@ export function PlatformApp() {
           <Button
             variant="ghost"
             onClick={async () => {
-              if (!confirm('¿Cerrar tu sesión de super admin en todos los equipos, incluido este?')) return;
+              if (!(await confirmDialog('¿Cerrar tu sesión de super admin en todos los equipos, incluido este?'))) return;
               await call('/logout-all', { body: {} }).catch(() => {});
               logout();
             }}
@@ -161,7 +161,13 @@ function Organizations({ onUnauthorized, onChanged }: { onUnauthorized: () => vo
   /** Todo cambio manual pide el motivo: queda en el registro comercial con el antes y el después. */
   async function update(id: string, patch: Partial<Pick<PlatformOrg, 'plan' | 'assetLimit' | 'isActive'>> & { customDomain?: string }) {
     setError(null);
-    const reason = prompt('Motivo del cambio (queda en el registro comercial):')?.trim();
+    const r = await promptDialog({
+      title: 'Motivo del cambio',
+      description: 'Queda en el registro comercial con el antes y el después.',
+      fields: [{ name: 'reason', label: 'Motivo', type: 'textarea', required: true, minLength: 5 }],
+      confirmLabel: 'Guardar cambio',
+    });
+    const reason = r?.reason;
     if (!reason) return setVersion((v) => v + 1); // cancelado: los campos vuelven a su valor
     try {
       await call(`/organizations/${id}`, { method: 'PATCH', body: { ...patch, reason } });
@@ -202,9 +208,13 @@ function Organizations({ onUnauthorized, onChanged }: { onUnauthorized: () => vo
                   <div className="text-xs text-slate-500">{o.ownerEmail ?? 'sin dueño'} · {new Date(o.createdAt).toLocaleDateString()}</div>
                   <button
                     className="text-xs text-brand-700 underline"
-                    onClick={() => {
-                      const d = prompt('Dominio propio. Antes apúntalo a este servidor con su certificado. Déjalo vacío para quitarlo.', o.customDomain ?? '');
-                      if (d !== null) update(o.id, { customDomain: d });
+                    onClick={async () => {
+                      const r = await promptDialog({
+                        title: `Dominio propio de ${o.name}`,
+                        description: 'Antes apúntalo a este servidor con su certificado. Déjalo vacío para quitarlo.',
+                        fields: [{ name: 'domain', label: 'Dominio', defaultValue: o.customDomain ?? '', placeholder: 'prestamos.colegio.edu.co' }],
+                      });
+                      if (r) update(o.id, { customDomain: r.domain });
                     }}
                   >
                     {o.customDomain ?? 'Dominio propio'}
@@ -323,8 +333,14 @@ function Overrides({ orgId, onChange }: { orgId: string; onChange: () => void })
     if (ok) (setValue(''), setReason(''), setExpires(''));
   }
 
-  function revoke(id: string) {
-    const why = prompt('Motivo para revocar la excepción:')?.trim();
+  async function revoke(id: string) {
+    const r = await promptDialog({
+      title: 'Revocar excepción',
+      fields: [{ name: 'reason', label: 'Motivo', type: 'textarea', required: true, minLength: 5 }],
+      confirmLabel: 'Revocar',
+      danger: true,
+    });
+    const why = r?.reason;
     if (why) run(() => call(`/overrides/${id}/revoke`, { body: { reason: why } }));
   }
 
@@ -339,7 +355,7 @@ function Overrides({ orgId, onChange }: { orgId: string; onChange: () => void })
           {info.items.map((o) => (
             <li key={o.id} className="flex flex-wrap items-start justify-between gap-2 p-2">
               <div>
-                <div className={`font-medium ${o.revokedAt ? 'text-slate-400 line-through' : ''}`}>{overrideText(o)}</div>
+                <div className={`font-medium ${o.revokedAt ? 'text-slate-500 line-through' : ''}`}>{overrideText(o)}</div>
                 <div className="text-xs text-slate-500">
                   {o.reason} · {o.createdByName}, {new Date(o.createdAt).toLocaleDateString()}
                   {o.expiresAt && ` · vence ${new Date(o.expiresAt).toLocaleDateString()}`}

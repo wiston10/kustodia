@@ -20,12 +20,12 @@ const ents = async (token: string) => (await t.call('GET', '/entitlements', toke
 const limitOf = async (orgId: string) => (await t.pool.query('SELECT asset_limit FROM organizations WHERE id = $1', [orgId])).rows[0].asset_limit;
 
 describe('capacidades de la organización', () => {
-  it('modo compatibilidad: todas las secciones, límites del plan y consumo real', async () => {
-    const { token } = await registerOrg(t, 'Compat');
+  it('Gratis trae solo lo esencial, con sus límites y el consumo real', async () => {
+    const { token } = await registerOrg(t, 'Compat', undefined, undefined, 'gratis');
     await t.call('POST', '/assets', token, { name: 'Taladro' });
     const e = await ents(token);
-    expect(e).toMatchObject({ plan: 'gratis', entitlements: { assetLimit: 50, userLimit: null, siteLimit: null }, overLimit: [] });
-    expect(e.entitlements.enabledFeatures).toEqual([...FEATURES]);
+    expect(e).toMatchObject({ plan: 'gratis', entitlements: { assetLimit: 50, userLimit: 2, siteLimit: 1 }, overLimit: ['sites'] }); // su única sede ya está ocupada
+    expect(e.entitlements.enabledFeatures).toEqual([]);
     expect(e.usage).toMatchObject({ assets: 1, users: 1, sites: 1, apiKeys: 0, webhooks: 0, assistantQuestionsToday: 0 });
     expect((await t.call('GET', '/entitlements')).status).toBe(401);
   });
@@ -33,7 +33,7 @@ describe('capacidades de la organización', () => {
 
 describe('excepciones comerciales', () => {
   it('sobreviven al vencimiento del plan, quedan registradas y se revocan', async () => {
-    const { token, org } = await registerOrg(t, 'Excepción SAS');
+    const { token, org } = await registerOrg(t, 'Excepción SAS', undefined, undefined, 'gratis');
     await t.call('POST', '/billing/checkout', token, { plan: 'pro', provider: 'simulado' });
     expect(await limitOf(org.id)).toBe(5000);
 
@@ -64,7 +64,7 @@ describe('excepciones comerciales', () => {
   });
 
   it('vencen solas en su fecha', async () => {
-    const { org } = await registerOrg(t, 'Temporal');
+    const { org } = await registerOrg(t, 'Temporal', undefined, undefined, 'gratis');
     await t.call('POST', `/platform/organizations/${org.id}/overrides`, root, { kind: 'asset_limit', value: 75, reason: 'Temporada alta', expiresAt: inDays(2) });
     expect(await limitOf(org.id)).toBe(75);
     clock.advanceHours(3 * 24);
@@ -72,13 +72,13 @@ describe('excepciones comerciales', () => {
     expect(await limitOf(org.id)).toBe(50);
     const list = (await t.call('GET', `/platform/organizations/${org.id}/overrides`, root)).body;
     expect(list.items).toHaveLength(1);
-    expect(list.features).toEqual(['asistente']);
+    expect(list.features).toEqual([...FEATURES]);
   });
 
-  it('rechaza secciones que aún no se restringen, fechas pasadas y organizaciones que no existen', async () => {
-    const { org } = await registerOrg(t, 'Validaciones');
+  it('rechaza secciones que no existen, fechas pasadas y organizaciones que no existen', async () => {
+    const { org } = await registerOrg(t, 'Validaciones', undefined, undefined, 'gratis');
     const url = `/platform/organizations/${org.id}/overrides`;
-    expect((await t.call('POST', url, root, { kind: 'feature', key: 'lockers', value: false, reason: 'No aplica aún' })).status).toBe(400);
+    expect((await t.call('POST', url, root, { kind: 'feature', key: 'teletransporte', value: true, reason: 'No existe' })).status).toBe(400);
     expect((await t.call('POST', url, root, { kind: 'asset_limit', value: 10, reason: 'Fecha vieja', expiresAt: inDays(-1) })).status).toBe(400);
     expect((await t.call('POST', url, root, { kind: 'asset_limit', value: -1, reason: 'Negativo' })).status).toBe(400);
     const missing = `/platform/organizations/00000000-0000-4000-8000-000000000000/overrides`;
@@ -111,7 +111,7 @@ describe('excepciones comerciales', () => {
 
 describe('cambios manuales del super admin', () => {
   it('quedan con motivo, antes y después; el límite sale del plan', async () => {
-    const { org } = await registerOrg(t, 'Manual');
+    const { org } = await registerOrg(t, 'Manual', undefined, undefined, 'gratis');
     const r = await t.call('PATCH', `/platform/organizations/${org.id}`, root, { plan: 'pro', planUntil: inDays(10), reason: 'Cortesía por migración' });
     expect(r.body).toMatchObject({ plan: 'pro', assetLimit: 5000, billingStatus: 'ninguna' });
     const log = (await t.call('GET', `/platform/billing-changes?orgId=${org.id}&action=cambio_manual`, root)).body.items[0];

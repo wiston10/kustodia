@@ -9,7 +9,7 @@ import { ROLES } from '../plugins/auth';
 import { ctxOf, idParam } from './context';
 import { resolveSite } from './sites';
 import { toCategory, toOrg, toUser } from './mappers';
-import { checkUsageLimit } from './entitlements';
+import { assertFeature, checkUsageLimit } from './entitlements';
 import { systemClock, type Clock } from '../lib/clock';
 
 const policyPatch = z
@@ -128,8 +128,16 @@ export async function organizationRoutes(app: FastifyInstance, { db, bcryptRound
     return { items: rows.map(toCategory) };
   });
 
+  /** Exigir fotos o firmas es de planes con «fotos y firmas»; el visto bueno, de planes con solicitudes. */
+  const assertCategoryRules = async (orgId: string, b: { requiresPhotos?: boolean; requiresSignature?: boolean; requiresPersonPhoto?: boolean; requiresApproval?: boolean }) => {
+    const now = clock.now();
+    if (b.requiresPhotos || b.requiresSignature || b.requiresPersonPhoto) await assertFeature(db.pool, orgId, 'fotos_firmas', now);
+    if (b.requiresApproval) await assertFeature(db.pool, orgId, 'solicitudes', now);
+  };
+
   app.post('/categories', { preHandler: app.requireAuth(ROLES.manage) }, async (req, reply) => {
     const body = categoryBody.parse(req.body);
+    await assertCategoryRules(req.user.orgId, body);
     try {
       const { rows } = await db.pool.query(
         'INSERT INTO asset_categories (org_id, name, default_loan_hours, requires_photos, requires_signature, requires_person_photo, requires_approval) VALUES ($1,$2,$3,$4,$5,$6,$7) RETURNING *',
@@ -150,6 +158,7 @@ export async function organizationRoutes(app: FastifyInstance, { db, bcryptRound
       .object({ name: categoryBody.shape.name, defaultLoanHours: categoryBody.shape.defaultLoanHours, requiresPhotos: z.boolean(), requiresSignature: z.boolean(), requiresPersonPhoto: z.boolean(), requiresApproval: z.boolean() })
       .partial()
       .parse(req.body);
+    await assertCategoryRules(req.user.orgId, body);
     const { rows } = await db.pool.query(
       `UPDATE asset_categories SET name = coalesce($3, name), default_loan_hours = coalesce($4, default_loan_hours),
               requires_photos = coalesce($5, requires_photos), requires_signature = coalesce($6, requires_signature),

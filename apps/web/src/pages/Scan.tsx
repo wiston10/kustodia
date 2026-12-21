@@ -11,6 +11,7 @@ import { findAsset, snapshot } from '../lib/offlineData';
 import { newClientId } from '../lib/offlineQueue';
 import { findPerson, type FoundPerson } from '../lib/readCard';
 import { Alert, Button, Card, Field, inputCls, PageHeader, StatusBadge, useLoad } from '../ui';
+import { usePlan } from '../lib/plan';
 import { CardPhotoButton, PersonFromCard } from './PersonFromCard';
 import { CodeScanner } from './Scanner';
 
@@ -56,8 +57,19 @@ export function ScanPage({ org, onQueued, preset, canManage }: { canManage: bool
       return { items: snap.categories };
     })
   );
-  const location = useLoad(() => api<LocationSettings>('/location/settings').catch(() => null));
-  const category = cats.data?.items.find((c) => c.id === assetInfo?.categoryId);
+  const { has } = usePlan();
+  const withLocation = has('ubicacion');
+  const location = useLoad(() => (withLocation ? api<LocationSettings>('/location/settings').catch(() => null) : Promise.resolve(null)), [withLocation]);
+  // Reglas que de verdad aplican: si el plan ya no incluye fotos y firmas o el visto bueno, la API no las exige
+  const stored = cats.data?.items.find((c) => c.id === assetInfo?.categoryId);
+  const proofs = has('fotos_firmas');
+  const category = stored && {
+    ...stored,
+    requiresPhotos: stored.requiresPhotos && proofs,
+    requiresSignature: stored.requiresSignature && proofs,
+    requiresPersonPhoto: stored.requiresPersonPhoto && proofs,
+    requiresApproval: stored.requiresApproval && has('solicitudes'),
+  };
   const [camera, setCamera] = useState(!preset);
   const [busy, setBusy] = useState(false);
   const [result, setResult] = useState<Result | null>(null);

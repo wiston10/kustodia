@@ -95,7 +95,7 @@ describe('registro autoservicio y prueba gratis', () => {
   });
 
   it('solo el dueño compra', async () => {
-    const { token } = await registerOrg(t, 'Permisos');
+    const { token } = await registerOrg(t, 'Permisos', undefined, undefined, 'gratis');
     await t.call('POST', '/users', token, { email: 'adm@permisos.co', name: 'Admin', role: 'admin', password: 'Admin12345' });
     const adm = (await t.call('POST', '/auth/login', undefined, { email: 'adm@permisos.co', password: 'Admin12345' })).body.token;
     expect((await t.call('GET', '/billing', adm)).status).toBe(200);
@@ -111,7 +111,7 @@ describe('Wompi', () => {
   });
 
   it('el pago aprobado activa el plan una sola vez y renovar suma tiempo', async () => {
-    const { token } = await registerOrg(t, 'Wompi SA');
+    const { token } = await registerOrg(t, 'Wompi SA', undefined, undefined, 'gratis');
     const buy = async (plan: string, months = 1) => {
       const { body } = await t.call('POST', '/billing/checkout', token, { plan, months, provider: 'wompi' });
       return new URL(body.url).searchParams;
@@ -139,8 +139,8 @@ describe('Wompi', () => {
   });
 
   it('rechaza montos alterados y pagos de otra organización', async () => {
-    const a = await registerOrg(t, 'Monto');
-    const b = await registerOrg(t, 'Ajena');
+    const a = await registerOrg(t, 'Monto', undefined, undefined, 'gratis');
+    const b = await registerOrg(t, 'Ajena', undefined, undefined, 'gratis');
     const url = (await t.call('POST', '/billing/checkout', a.token, { plan: 'pro', provider: 'wompi' })).body.url;
     const tx = { id: 'tx-3', status: 'APPROVED', amount_in_cents: 100, currency: 'COP', reference: new URL(url).searchParams.get('reference') };
     wompiTx.set('tx-3', tx);
@@ -150,7 +150,7 @@ describe('Wompi', () => {
   });
 
   it('al vencer el pago hay 3 días de gracia y luego vuelve a gratis', async () => {
-    const { token } = await registerOrg(t, 'Vence');
+    const { token } = await registerOrg(t, 'Vence', undefined, undefined, 'gratis');
     await t.call('POST', '/billing/checkout', token, { plan: 'pro', provider: 'simulado' });
     const { billing } = await me(token);
     clock.advanceHours(days(billing.until) * 24 + 24);
@@ -169,7 +169,7 @@ describe('Stripe', () => {
   });
 
   it('suscribe, registra la factura, respeta la cancelación y rechaza firmas falsas', async () => {
-    const { token, org } = await registerOrg(t, 'Stripe Inc');
+    const { token, org } = await registerOrg(t, 'Stripe Inc', undefined, undefined, 'gratis');
     expect((await t.call('POST', '/billing/checkout', token, { plan: 'pro', provider: 'stripe' })).body.url).toContain('stripe.test');
     const sent = stripeCalls.at(-1)!.body;
     expect(sent.get('line_items[0][price_data][unit_amount]')).toBe('14900000');
@@ -210,12 +210,20 @@ describe('configuración', () => {
     expect(c.prices).toMatchObject({ basico: 49000, pro: 200000 });
     expect(() => billingConfig(loadConfig({ ...base, BILLING_SIMULATED: 'true', WOMPI_PUBLIC_KEY: 'pub_prod_x', WOMPI_INTEGRITY_SECRET: 'y' }))).toThrow(/simul/i);
   });
+
+  it('«Contactar ventas» acepta solo mailto: o https y es opcional', () => {
+    expect(billingConfig(loadConfig({ ...base, SALES_CONTACT_URL: '' })).salesContact).toBeUndefined();
+    expect(billingConfig(loadConfig({ ...base, SALES_CONTACT_URL: 'mailto:ventas@kustodia.co' })).salesContact).toBe('mailto:ventas@kustodia.co');
+    expect(billingConfig(loadConfig({ ...base, SALES_CONTACT_URL: 'https://wa.me/573000000000' })).salesContact).toBe('https://wa.me/573000000000');
+    expect(() => loadConfig({ ...base, SALES_CONTACT_URL: 'javascript:alert(1)' })).toThrow(/SALES_CONTACT_URL/);
+    expect(() => loadConfig({ ...base, SALES_CONTACT_URL: 'http://inseguro.co' })).toThrow(/SALES_CONTACT_URL/);
+  });
 });
 
 describe('cambios de plan y casos difíciles', () => {
   const end = () => Math.floor(clock.now().getTime() / 1000) + 30 * 86_400;
   const subscribe = async (name: string, plan: string, subId: string) => {
-    const r = await registerOrg(t, name);
+    const r = await registerOrg(t, name, undefined, undefined, 'gratis');
     const sub = { id: subId, status: 'active', customer: `cus_${subId}`, metadata: { org_id: r.org.id, plan }, items: { data: [{ id: `si_${subId}`, price: { product: 'prod_k' }, current_period_end: end() }] } };
     stripeSubs.set(subId, sub);
     await stripeEvent('customer.subscription.created', { id: subId });
@@ -247,7 +255,7 @@ describe('cambios de plan y casos difíciles', () => {
   });
 
   it('el tiempo pagado se convierte por precio al cambiar de plan con pago anticipado', async () => {
-    const { token } = await registerOrg(t, 'Credito SA');
+    const { token } = await registerOrg(t, 'Credito SA', undefined, undefined, 'gratis');
     await t.call('POST', '/billing/checkout', token, { plan: 'pro', provider: 'simulado' });
     const proDays = days((await me(token)).billing.until);
     await t.call('POST', '/billing/checkout', token, { plan: 'basico', provider: 'simulado' });
@@ -257,7 +265,7 @@ describe('cambios de plan y casos difíciles', () => {
   });
 
   it('el tiempo pagado por adelantado pasa a Stripe como días sin cobro', async () => {
-    const { token } = await registerOrg(t, 'Pasa a tarjeta');
+    const { token } = await registerOrg(t, 'Pasa a tarjeta', undefined, undefined, 'gratis');
     await t.call('POST', '/billing/checkout', token, { plan: 'basico', provider: 'simulado' });
     await t.call('POST', '/billing/checkout', token, { plan: 'pro', provider: 'stripe' });
     const trialEnd = Number(stripeCalls.at(-1)!.body.get('subscription_data[trial_end]'));
@@ -282,7 +290,7 @@ describe('cambios de plan y casos difíciles', () => {
   });
 
   it('un monto alterado queda como incidencia una sola vez y Wompi no reintenta sin fin', async () => {
-    const { token, org } = await registerOrg(t, 'Incidencia SA');
+    const { token, org } = await registerOrg(t, 'Incidencia SA', undefined, undefined, 'gratis');
     const url = (await t.call('POST', '/billing/checkout', token, { plan: 'basico', provider: 'wompi' })).body.url;
     const tx = { id: 'tx-mal', status: 'APPROVED', amount_in_cents: 500, currency: 'COP', reference: new URL(url).searchParams.get('reference') };
     wompiTx.set('tx-mal', tx);

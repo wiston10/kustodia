@@ -6,7 +6,10 @@ import type { Plan } from './types';
  * Nunca comparar `plan === 'pro'` en el código: preguntar por la capacidad (hasFeature, límites).
  */
 
-/** Secciones que un plan puede abrir o cerrar. Lo esencial (activos, personas, préstamos, escáner, panel) no está aquí: siempre se incluye. */
+/**
+ * Secciones que un plan puede abrir o cerrar. Lo esencial no está aquí y siempre se incluye: préstamos y devoluciones
+ * con QR, escáner, activos, personas, lector de carnet, panel, calendario (ver CORE_SECTIONS) y avisos por correo.
+ */
 export const FEATURES = [
   'reservas',
   'renovaciones',
@@ -21,7 +24,8 @@ export const FEATURES = [
   'asistente',
   'ubicacion',
   'api_webhooks',
-  'calendario_integraciones',
+  'avisos_whatsapp',
+  'fotos_firmas',
   'lockers',
   'marca_blanca',
   'auditoria_exportacion',
@@ -42,10 +46,33 @@ export const FEATURE_LABEL: Record<Feature, string> = {
   asistente: 'Asistente con IA',
   ubicacion: 'Ubicación GPS y geocercas',
   api_webhooks: 'API y webhooks',
-  calendario_integraciones: 'Integraciones de calendario',
+  avisos_whatsapp: 'Avisos por WhatsApp',
+  fotos_firmas: 'Fotos y firmas obligatorias en la entrega',
   lockers: 'Lockers inteligentes',
   marca_blanca: 'Marca blanca y dominio propio',
-  auditoria_exportacion: 'Exportar la auditoría',
+  auditoria_exportacion: 'Exportar toda la auditoría',
+};
+
+/** Qué hace cada sección, en una frase: se muestra al entrar a una sección cerrada y en la tabla de precios. */
+export const FEATURE_DESCRIPTION: Record<Feature, string> = {
+  reservas: 'Aparta un activo para una fecha y evita que otro se lo lleve ese día.',
+  renovaciones: 'Extiende la fecha de devolución de un préstamo sin devolverlo y volverlo a prestar.',
+  solicitudes: 'Las personas piden activos y alguien del equipo aprueba antes de entregar.',
+  mantenimiento: 'Lleva el historial de reparaciones, costos y proveedores de cada activo.',
+  importacion: 'Carga cientos de activos o personas de una vez desde un archivo de Excel.',
+  informes_exportacion: 'Indicadores de uso y retrasos, con informes descargables en Excel y PDF.',
+  habeas_data: 'Política de datos, autorizaciones, solicitudes de titulares y anonimización (Ley 1581).',
+  multisede: 'Varias sedes con su propio inventario y traslados de activos entre ellas.',
+  autoservicio: 'Kiosco para prestar y devolver sin personal, y portal donde cada persona ve y pide lo suyo.',
+  inteligencia: 'Señala a quién suele devolver tarde y qué categorías conviene comprar.',
+  asistente: 'Pregunta en lenguaje natural quién tiene qué, qué está vencido o qué comprar.',
+  ubicacion: 'Guarda dónde se entregó cada activo, zonas permitidas y rastreadores GPS.',
+  api_webhooks: 'Conecta Kustodia con tu ERP u otros sistemas por API y avisos automáticos.',
+  avisos_whatsapp: 'Recordatorios de devolución por WhatsApp, además del correo.',
+  fotos_firmas: 'Exige fotos del activo, firma y foto de quien recoge al entregar.',
+  lockers: 'Casilleros que se abren solos al prestar y devolver desde el kiosco.',
+  marca_blanca: 'Tu logo, tus colores y tu propio dominio en lugar de Kustodia.',
+  auditoria_exportacion: 'Descarga completa del registro de auditoría para revisiones y entes de control.',
 };
 
 export type SupportLevel = 'comunidad' | 'correo' | 'prioritario' | 'dedicado';
@@ -73,20 +100,25 @@ export interface PlanEntitlements {
   integrationLimits: IntegrationLimits;
 }
 
-const ALL = [...FEATURES];
-const NO_USAGE_LIMITS: UsageLimits = { assistantQuestionsPerDay: null, apiRequestsPerMinute: null, storageMb: null };
+/** Lo que trae todo plan, también el gratis. */
+export const CORE_SECTIONS = ['Préstamos y devoluciones con QR', 'Escáner', 'Activos', 'Personas', 'Lector de carnet', 'Panel', 'Calendario', 'Avisos por correo'];
+
+const BASICO: Feature[] = ['reservas', 'renovaciones', 'solicitudes', 'mantenimiento', 'importacion', 'informes_exportacion', 'habeas_data', 'multisede', 'avisos_whatsapp'];
+const PRO: Feature[] = [...BASICO, 'autoservicio', 'inteligencia', 'asistente', 'ubicacion', 'api_webhooks', 'fotos_firmas'];
+const EMPRESARIAL: Feature[] = [...PRO, 'lockers', 'marca_blanca', 'auditoria_exportacion'];
 const NO_INTEGRATION_LIMITS: IntegrationLimits = { apiKeys: null, webhooks: null };
+const usage = (assistantQuestionsPerDay: number | null): UsageLimits => ({ assistantQuestionsPerDay, apiRequestsPerMinute: null, storageMb: null });
 
 /**
- * Valores actuales. MODO COMPATIBILIDAD: todos los planes abren todas las secciones y solo cambia el número de
- * activos, como antes de existir esta capa. Los demás límites quedan en null hasta que se decidan comercialmente.
- * Para repartir secciones por plan basta con cambiar `enabledFeatures` aquí (con sus pruebas).
+ * Matriz comercial aprobada el 21-dic-2026. Cada plan abre las secciones del anterior y suma las suyas.
+ * Bajar de plan no borra datos: las secciones que se pierden quedan cerradas y vuelven tal cual al subir.
+ * Las excepciones por organización (piloto, negociación) se ponen desde la consola de plataforma.
  */
 export const PLAN_ENTITLEMENTS: Record<Plan, PlanEntitlements> = {
-  gratis: { assetLimit: 50, userLimit: null, siteLimit: null, enabledFeatures: ALL, usageLimits: NO_USAGE_LIMITS, supportLevel: 'comunidad', integrationLimits: NO_INTEGRATION_LIMITS },
-  basico: { assetLimit: 500, userLimit: null, siteLimit: null, enabledFeatures: ALL, usageLimits: NO_USAGE_LIMITS, supportLevel: 'correo', integrationLimits: NO_INTEGRATION_LIMITS },
-  pro: { assetLimit: 5000, userLimit: null, siteLimit: null, enabledFeatures: ALL, usageLimits: NO_USAGE_LIMITS, supportLevel: 'correo', integrationLimits: NO_INTEGRATION_LIMITS },
-  empresarial: { assetLimit: 100000, userLimit: null, siteLimit: null, enabledFeatures: ALL, usageLimits: NO_USAGE_LIMITS, supportLevel: 'prioritario', integrationLimits: NO_INTEGRATION_LIMITS },
+  gratis: { assetLimit: 50, userLimit: 2, siteLimit: 1, enabledFeatures: [], usageLimits: usage(null), supportLevel: 'comunidad', integrationLimits: NO_INTEGRATION_LIMITS },
+  basico: { assetLimit: 500, userLimit: 10, siteLimit: 3, enabledFeatures: BASICO, usageLimits: usage(null), supportLevel: 'correo', integrationLimits: NO_INTEGRATION_LIMITS },
+  pro: { assetLimit: 5000, userLimit: 50, siteLimit: null, enabledFeatures: PRO, usageLimits: usage(100), supportLevel: 'correo', integrationLimits: NO_INTEGRATION_LIMITS },
+  empresarial: { assetLimit: 100000, userLimit: null, siteLimit: null, enabledFeatures: EMPRESARIAL, usageLimits: usage(1000), supportLevel: 'prioritario', integrationLimits: NO_INTEGRATION_LIMITS },
 };
 
 export const PLAN_ORDER: Plan[] = ['gratis', 'basico', 'pro', 'empresarial'];

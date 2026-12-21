@@ -16,3 +16,4 @@ export * from './location';
 export * from './lockers';
 export * from './branding';
 export * from './privacy';
+export * from './lifecycle';

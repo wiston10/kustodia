@@ -66,6 +66,12 @@ describe('asistente', () => {
     expect(asked).toHaveLength(0);
   });
   it('encendido usa la IA sin datos de contacto y respeta el tope diario', async () => {
+    // El tope del plan manda; aquí una excepción lo baja a 2 para probarlo sin cien preguntas.
+    const orgId = (await t.call('GET', '/auth/me', owner)).body.org.id;
+    await t.pool.query(
+      `INSERT INTO org_entitlement_overrides (org_id, kind, \`key\`, value, reason, created_by_name) VALUES ($1, 'usage_limit', 'assistantQuestionsPerDay', '2', 'Prueba', 'Test')`,
+      [orgId]
+    );
     await t.call('PATCH', '/assistant', owner, { enabled: true });
     expect((await ask('¿Quién tiene el portátil 23?')).body).toEqual({ engine: 'ia', text: 'Lo tiene Ana.' });
     expect(JSON.stringify(asked)).toContain('Ana Pérez');

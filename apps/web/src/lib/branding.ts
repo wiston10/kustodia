@@ -1,11 +1,11 @@
 import { useEffect } from 'react';
-import { brandShades, type Branding } from '@kustodia/shared';
+import { BRAND_SHADES, brandShades, type Branding } from '@kustodia/shared';
 
 /** Pinta la app con la marca de la organización; sin marca vuelve a la de Kustodia. */
 export function applyBranding(b: Branding | null | undefined) {
   const root = document.documentElement.style;
   const shades = b?.color ? brandShades(b.color) : null;
-  for (const k of ['50', '100', '600', '700', '800'] as const) {
+  for (const k of BRAND_SHADES) {
     if (shades) root.setProperty(`--color-brand-${k}`, shades[k]);
     else root.removeProperty(`--color-brand-${k}`);
   }

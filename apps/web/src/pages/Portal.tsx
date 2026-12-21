@@ -300,7 +300,7 @@ function Catalog({ onDone }: { onDone: (text: string) => void }) {
   return (
     <Card className="space-y-2">
       <div className="relative">
-        <Search size={16} className="absolute left-3 top-2.5 text-slate-400" />
+        <Search size={16} className="absolute left-3 top-2.5 text-slate-500" />
         <input className={`${inputCls} pl-9`} autoFocus aria-label="Buscar activo" placeholder="Nombre o categoría" value={search} onChange={(e) => setSearch(e.target.value)} />
       </div>
       {list.error && <Alert>{list.error}</Alert>}

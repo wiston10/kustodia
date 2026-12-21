@@ -20,7 +20,7 @@ export function PhotoInput({ photos, onChange, label = 'Fotos del estado', max =
           </button>
         ))}
         {photos.length < max && (
-          <label className="flex h-16 w-16 cursor-pointer items-center justify-center rounded border-2 border-dashed border-slate-300 text-slate-400">
+          <label className="flex h-16 w-16 cursor-pointer items-center justify-center rounded border-2 border-dashed border-slate-300 text-slate-500">
             <Camera size={20} />
             <span className="sr-only">Agregar foto</span>
             <input type="file" accept="image/*" capture="environment" className="hidden" multiple={max > 1} onChange={add} />

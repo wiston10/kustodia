@@ -30,6 +30,8 @@ export interface BillingConfig {
   fetch?: Fetch;
   /** Enlaces de la app en App Store y Google Play, para la página principal. */
   storeLinks?: { ios?: string; android?: string };
+  /** Enlace de «Contactar ventas» (mailto: o https). */
+  salesContact?: string;
 }
 
 const DAY_MS = 86_400_000;
@@ -186,6 +188,7 @@ export function createBillingService(db: Db, clock: Clock, cfg: BillingConfig) {
     providers,
     offers: () => planOffers(cfg.prices),
     storeLinks: { ios: cfg.storeLinks?.ios ?? null, android: cfg.storeLinks?.android ?? null },
+    salesContact: cfg.salesContact ?? null,
     startTrial,
 
     async checkout(orgId: string, userId: string, input: { plan: PaidPlan; months: number; provider: BillingProvider }): Promise<{ url: string }> {
@@ -339,6 +342,7 @@ export async function billingRoutes(
       plans: billing.offers(),
       providers: billing.providers,
       trialDays: TRIAL_DAYS,
+      salesContact: billing.salesContact,
     };
   };
 

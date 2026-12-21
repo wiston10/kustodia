@@ -31,3 +31,7 @@ export const STATUS_COLOR: Record<AssetStatus, string> = {
   baja: 'bg-slate-200 text-slate-600',
 };
 export const CONDITION_LABEL: Record<Condition, string> = { bueno: 'Bueno', regular: 'Regular', danado: 'Dañado' };
+
+const dateOnlyFmt = new Intl.DateTimeFormat('es-CO', { day: 'numeric', month: 'short', year: 'numeric', timeZone: 'UTC' });
+/** Fecha sin hora (AAAA-MM-DD, como una garantía): se muestra igual en cualquier zona horaria. */
+export const fmtDateOnly = (d?: string | null) => (d ? dateOnlyFmt.format(new Date(`${d.slice(0, 10)}T00:00:00Z`)) : '—');

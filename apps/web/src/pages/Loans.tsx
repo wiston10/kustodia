@@ -4,7 +4,8 @@ import type { Route } from '../App';
 import { api, qs } from '../lib/api';
 import { CONDITION_LABEL, fmtDate, relative } from '../lib/format';
 import { LoanDetail } from './LoanDetail';
-import { Alert, Card, Empty, PageHeader, useLoad } from '../ui';
+import { ArrowLeftRight } from 'lucide-react';
+import { Alert, Badge, Card, DataTable, EmptyState, PageHeader, Tabs, tabPanelProps, useLoad } from '../ui';
 
 const TABS = [
   { key: 'open', label: 'Abiertos' },
@@ -12,8 +13,8 @@ const TABS = [
   { key: 'closed', label: 'Cerrados' },
 ] as const;
 
-export function LoansPage({ id, go, can }: { id?: string; go: (r: Route) => void; can: { operate: boolean } }) {
-  return id ? <LoanDetail id={id} go={go} canOperate={can.operate} /> : <LoanList go={go} />;
+export function LoansPage({ id, go, can }: { id?: string; go: (r: Route) => void; can: { operate: boolean; manage: boolean } }) {
+  return id ? <LoanDetail id={id} go={go} canOperate={can.operate} canManage={can.manage} /> : <LoanList go={go} />;
 }
 
 function LoanList({ go }: { go: (r: Route) => void }) {
@@ -22,65 +23,77 @@ function LoanList({ go }: { go: (r: Route) => void }) {
   return (
     <>
       <PageHeader title="Préstamos" />
-      <div className="mb-3 flex gap-2">
-        {TABS.map((t) => (
-          <button
-            key={t.key}
-            onClick={() => setStatus(t.key)}
-            className={`rounded-full px-3 py-1 text-sm font-medium ${status === t.key ? 'bg-brand-700 text-white' : 'bg-white text-slate-600 border border-slate-200'}`}
-          >
-            {t.label}
-          </button>
-        ))}
-      </div>
+      <Tabs label="Estado de los préstamos" variant="pill" idBase="prestamos" items={[...TABS]} value={status} onChange={setStatus} />
       {error && <Alert>{error}</Alert>}
-      <Card className="overflow-x-auto p-0">
-        {data && data.items.length === 0 && <Empty>No hay préstamos aquí.</Empty>}
-        {data && data.items.length > 0 && (
-          <table className="w-full text-sm">
-            <thead className="bg-slate-50 text-left text-xs uppercase text-slate-500">
-              <tr>
-                <th className="px-3 py-2">Activo</th>
-                <th className="px-3 py-2">Persona</th>
-                <th className="px-3 py-2">Prestado</th>
-                <th className="px-3 py-2">{status === 'closed' ? 'Devuelto' : 'Vence'}</th>
-                <th className="px-3 py-2">Estado</th>
-                <th className="px-3 py-2" />
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-slate-100">
-              {data.items.map((l) => (
-                <tr key={l.id}>
-                  <td className="px-3 py-2">
-                    <button className="font-medium text-brand-700" onClick={() => go({ page: 'activos', id: l.assetId })}>
-                      {l.assetName}
-                    </button>
-                    <div className="text-xs text-slate-500">{l.assetCode}</div>
-                  </td>
-                  <td className="px-3 py-2">
-                    <button onClick={() => go({ page: 'personas', id: l.borrowerId })}>{l.borrowerName}</button>
-                    <div className="text-xs text-slate-500">{l.borrowerCode}</div>
-                  </td>
-                  <td className="px-3 py-2 text-xs">{fmtDate(l.checkedOutAt)}</td>
-                  <td className={`px-3 py-2 text-xs ${l.isOverdue ? 'font-semibold text-rose-700' : ''}`}>
-                    {status === 'closed' ? fmtDate(l.returnedAt) : `${fmtDate(l.dueAt)} (${relative(l.dueAt)})`}
-                  </td>
-                  <td className="px-3 py-2 text-xs">
-                    {CONDITION_LABEL[l.conditionIn ?? l.conditionOut]}
-                    {l.damages.length > 0 && <span className="ml-1 rounded bg-amber-100 px-1 text-amber-800">con daños</span>}
-                    {l.recordedOffline && <span className="ml-1 rounded bg-slate-100 px-1">sin conexión</span>}
-                  </td>
-                  <td className="px-3 py-2 text-right">
-                    <button className="text-xs font-medium text-brand-700 underline" onClick={() => go({ page: 'prestamos', id: l.id })}>
-                      Ver acta
-                    </button>
-                  </td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        )}
+      <div {...tabPanelProps('prestamos', status)} className="outline-none">
+      <Card className="p-0">
+        <DataTable
+          caption={`Préstamos ${TABS.find((t) => t.key === status)!.label.toLowerCase()}`}
+          rows={data?.items}
+          rowKey={(l) => l.id}
+          onRowClick={(l) => go({ page: 'prestamos', id: l.id })}
+          rowLabel={(l) => `Abrir el acta de ${l.assetName} con ${l.borrowerName}`}
+          rowClassName={(l) => (l.isOverdue && status !== 'closed' ? 'bg-danger-50/40' : '')}
+          initialSort={{ key: 'vence', dir: status === 'closed' ? 'desc' : 'asc' }}
+          empty={
+            <EmptyState icon={ArrowLeftRight} title={status === 'overdue' ? 'Nada vencido' : 'No hay préstamos aquí'}>
+              {status === 'open' ? 'Presta desde Escanear: QR del activo y luego el de la persona.' : undefined}
+            </EmptyState>
+          }
+          columns={[
+            {
+              key: 'activo',
+              header: 'Activo',
+              sort: (l) => l.assetName,
+              cell: (l) => (
+                <>
+                  <span className="font-medium text-brand-800">{l.assetName}</span>
+                  <span className="block text-xs text-ink-subtle">{l.assetCode}</span>
+                </>
+              ),
+            },
+            {
+              key: 'persona',
+              header: 'Persona',
+              sort: (l) => l.borrowerName,
+              cell: (l) => (
+                <>
+                  {l.borrowerName}
+                  <span className="block text-xs text-ink-subtle">{l.borrowerCode}</span>
+                </>
+              ),
+            },
+            { key: 'prestado', header: 'Prestado', sort: (l) => l.checkedOutAt, cell: (l) => <span className="text-xs">{fmtDate(l.checkedOutAt)}</span>, hideOnMobile: true },
+            {
+              key: 'vence',
+              header: status === 'closed' ? 'Devuelto' : 'Vence',
+              sort: (l) => (status === 'closed' ? l.returnedAt : l.dueAt),
+              cell: (l) =>
+                status === 'closed' ? (
+                  <span className="text-xs">{fmtDate(l.returnedAt)}</span>
+                ) : (
+                  <span className={`text-xs ${l.isOverdue ? 'font-semibold text-danger-700' : ''}`}>
+                    {fmtDate(l.dueAt)}
+                    <span className="block">{relative(l.dueAt)}</span>
+                  </span>
+                ),
+            },
+            {
+              key: 'estado',
+              header: 'Estado',
+              hideOnMobile: true,
+              cell: (l) => (
+                <span className="flex flex-wrap gap-1">
+                  <Badge>{CONDITION_LABEL[l.conditionIn ?? l.conditionOut]}</Badge>
+                  {l.damages.length > 0 && <Badge tone="warning">con daños</Badge>}
+                  {l.recordedOffline && <Badge>sin conexión</Badge>}
+                </span>
+              ),
+            },
+          ]}
+        />
       </Card>
+      </div>
     </>
   );
 }

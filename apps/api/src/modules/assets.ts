@@ -1,6 +1,6 @@
 import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
-import { normalizeCode, RETIRE_LABEL, suggestAssetCode } from '@kustodia/shared';
+import { assetLifecycle, normalizeCode, WARRANTY_NOTICE_DAYS, RETIRE_LABEL, suggestAssetCode } from '@kustodia/shared';
 import type { Db } from '../db/db';
 import type { Clock } from '../lib/clock';
 import { isUniqueViolation } from '../db/db';
@@ -16,6 +16,13 @@ import { LOAN_SELECT, toAsset, toLoan, toMaintenance, toReservation } from './ma
 const CONDITION = z.enum(['bueno', 'regular', 'danado']);
 const STATUS = z.enum(['disponible', 'prestado', 'mantenimiento', 'traslado', 'baja']);
 
+const num = (v: unknown) => (v === null || v === undefined ? null : Number(v));
+const isoDate = z.string().regex(/^\d{4}-\d{2}-\d{2}$/, 'Usa el formato AAAA-MM-DD').refine((d) => !Number.isNaN(Date.parse(`${d}T00:00:00Z`)), 'Fecha inválida');
+/** El valor residual no puede superar el de compra. */
+const checkValues = (b: { value?: number | null; residualValue?: number | null }) => {
+  if (b.value != null && b.residualValue != null && b.residualValue > b.value) throw new AppError('BAD_REQUEST', 'El valor residual no puede ser mayor que el valor de compra.');
+};
+
 const assetBody = z.object({
   code: z.string().trim().max(64).optional(),
   name: z.string().trim().min(1).max(150),
@@ -28,6 +35,11 @@ const assetBody = z.object({
   condition: CONDITION.default('bueno'),
   value: z.number().nonnegative().max(1e12).nullish(),
   notes: optText(1000),
+  // Ciclo de vida (opcional): fechas AAAA-MM-DD, vida útil en meses y valor residual
+  purchasedOn: isoDate.nullish(),
+  warrantyUntil: isoDate.nullish(),
+  usefulLifeMonths: z.number().int().min(1).max(1200).nullish(),
+  residualValue: z.number().nonnegative().max(1e12).nullish(),
 });
 
 const listQuery = paging.extend({
@@ -35,6 +47,8 @@ const listQuery = paging.extend({
   status: STATUS.optional(),
   categoryId: z.string().uuid().optional(),
   siteId: z.string().uuid().optional(),
+  /** Garantía por vencer (próximos 30 días) o ya vencida. */
+  warranty: z.enum(['por_vencer', 'vencida']).optional(),
 });
 
 const ASSET_SELECT = `SELECT a.*, c.name AS category_name, s.name AS site_name FROM assets a
@@ -63,6 +77,16 @@ export async function assetRoutes(app: FastifyInstance, { db, clock }: { db: Db;
       params.push(q.siteId);
       where.push(`a.site_id = $${params.length}`);
     }
+    if (q.warranty) {
+      const now = clock.now();
+      const today = now.toISOString().slice(0, 10);
+      params.push(today);
+      if (q.warranty === 'vencida') where.push(`a.warranty_until < $${params.length}`);
+      else {
+        params.push(new Date(now.getTime() + WARRANTY_NOTICE_DAYS * 86_400_000).toISOString().slice(0, 10));
+        where.push(`a.warranty_until >= $${params.length - 1} AND a.warranty_until <= $${params.length}`);
+      }
+    }
     const w = where.join(' AND ');
     const total = (await db.pool.query(`SELECT count(*) n FROM assets a WHERE ${w}`, params)).rows[0].n;
     params.push(q.pageSize, (q.page - 1) * q.pageSize);
@@ -75,6 +99,7 @@ export async function assetRoutes(app: FastifyInstance, { db, clock }: { db: Db;
 
   app.post('/assets', { preHandler: app.requireAuth(ROLES.manage) }, async (req, reply) => {
     const body = assetBody.parse(req.body);
+    checkValues(body);
     const ctx = ctxOf(req);
     const asset = await db.tx(async (c) => {
       await assertAssetCapacity(c, ctx.orgId, 1, clock.now());
@@ -98,9 +123,12 @@ export async function assetRoutes(app: FastifyInstance, { db, clock }: { db: Db;
       try {
         row = (
           await c.query(
-            `INSERT INTO assets (org_id, category_id, code, name, brand, model, serial, location, "condition", value, notes, site_id)
-             VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12) RETURNING *`,
-            [ctx.orgId, body.categoryId ?? null, code, body.name, body.brand, body.model, body.serial, body.location, body.condition, body.value ?? null, body.notes, siteId]
+            `INSERT INTO assets (org_id, category_id, code, name, brand, model, serial, location, "condition", value, notes, site_id, purchased_on, warranty_until, useful_life_months, residual_value)
+             VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16) RETURNING *`,
+            [
+              ctx.orgId, body.categoryId ?? null, code, body.name, body.brand, body.model, body.serial, body.location, body.condition, body.value ?? null, body.notes, siteId,
+              body.purchasedOn ?? null, body.warrantyUntil ?? null, body.usefulLifeMonths ?? null, body.residualValue ?? null,
+            ]
           )
         ).rows[0];
       } catch (e) {
@@ -117,7 +145,7 @@ export async function assetRoutes(app: FastifyInstance, { db, clock }: { db: Db;
   async function detail(orgId: string, where: string, value: string) {
     const a = (await db.pool.query(`${ASSET_SELECT} WHERE a.org_id = $1 AND ${where} = $2`, [orgId, value])).rows[0];
     if (!a) throw new AppError('NOT_FOUND', 'Activo no encontrado.');
-    const [loan, maint, resv] = await Promise.all([
+    const [loan, maint, resv, cost] = await Promise.all([
       db.pool.query(`${LOAN_SELECT} WHERE l.asset_id = $1 AND l.returned_at IS NULL`, [a.id]),
       db.pool.query('SELECT * FROM maintenance WHERE asset_id = $1 AND closed_at IS NULL', [a.id]),
       db.pool.query(
@@ -125,9 +153,12 @@ export async function assetRoutes(app: FastifyInstance, { db, clock }: { db: Db;
           WHERE r.asset_id = $1 AND r.status = 'activa' AND r.ends_at > now(3) ORDER BY r.starts_at`,
         [a.id]
       ),
+      db.pool.query('SELECT COALESCE(SUM(cost), 0) total FROM maintenance WHERE asset_id = $1', [a.id]),
     ]);
+    const asset = toAsset(a);
     return {
-      asset: toAsset(a),
+      asset,
+      lifecycle: assetLifecycle(asset, clock.now(), Number(cost.rows[0].total)),
       currentLoan: loan.rows[0] ? toLoan(loan.rows[0]) : null,
       openMaintenance: maint.rows[0] ? toMaintenance(maint.rows[0]) : null,
       reservations: resv.rows.map(toReservation),
@@ -158,6 +189,10 @@ export async function assetRoutes(app: FastifyInstance, { db, clock }: { db: Db;
       condition: body.condition,
       value: body.value,
       notes: body.notes,
+      purchased_on: body.purchasedOn,
+      warranty_until: body.warrantyUntil,
+      useful_life_months: body.usefulLifeMonths,
+      residual_value: body.residualValue,
     };
     const sets: string[] = [];
     const params: unknown[] = [id, ctx.orgId];
@@ -172,6 +207,7 @@ export async function assetRoutes(app: FastifyInstance, { db, clock }: { db: Db;
         await c.query(`UPDATE assets SET ${sets.join(', ')}, updated_at = now(3) WHERE id = $1 AND org_id = $2 RETURNING *`, params)
       ).rows[0];
       if (!r) throw new AppError('NOT_FOUND', 'Activo no encontrado.');
+      checkValues({ value: num(r.value), residualValue: num(r.residual_value) });
       await addEvent(c, { orgId: ctx.orgId, assetId: id, type: 'ACTUALIZADO', actorId: ctx.userId, at: clock.now(), data: { campos: Object.keys(body) } });
       return r;
     });
@@ -241,8 +277,8 @@ export async function assetRoutes(app: FastifyInstance, { db, clock }: { db: Db;
       if (a.status !== 'disponible') throw new AppError('NOT_AVAILABLE', `El activo está ${a.status}; debe estar disponible.`);
       const m = (
         await c.query(
-          'INSERT INTO maintenance (org_id, asset_id, reason, opened_by, kind, provider, photos) VALUES ($1,$2,$3,$4,$5,$6,$7) RETURNING *',
-          [ctx.orgId, id, body.reason, ctx.userId, body.kind, body.provider, body.photos]
+          'INSERT INTO maintenance (org_id, asset_id, reason, opened_by, kind, provider, photos, opened_at) VALUES ($1,$2,$3,$4,$5,$6,$7,$8) RETURNING *',
+          [ctx.orgId, id, body.reason, ctx.userId, body.kind, body.provider, body.photos, clock.now()]
         )
       ).rows[0];
       await c.query(`UPDATE assets SET status = 'mantenimiento', updated_at = now(3) WHERE id = $1`, [id]);
@@ -265,8 +301,8 @@ export async function assetRoutes(app: FastifyInstance, { db, clock }: { db: Db;
       if (m.closed_at) throw new AppError('CONFLICT', 'El mantenimiento ya está cerrado.');
       const r = (
         await c.query(
-          'UPDATE maintenance SET closed_at = now(3), closed_by = $2, resolution = $3, cost = $4, provider = coalesce($5, provider) WHERE id = $1 RETURNING *',
-          [id, ctx.userId, body.resolution, body.cost ?? null, body.provider]
+          'UPDATE maintenance SET closed_at = $6, closed_by = $2, resolution = $3, cost = $4, provider = coalesce($5, provider) WHERE id = $1 RETURNING *',
+          [id, ctx.userId, body.resolution, body.cost ?? null, body.provider, clock.now()]
         )
       ).rows[0];
       // Si lo dieron de baja durante el arreglo, sigue de baja.

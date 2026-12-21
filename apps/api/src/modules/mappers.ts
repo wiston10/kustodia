@@ -5,6 +5,7 @@ type Row = Record<string, any>;
 // Un bloqueo indefinido se guarda como 9999-12-31.
 const iso = (v: unknown) => (v ? new Date(v as string).toISOString() : null);
 const num = (v: unknown) => (v === null || v === undefined ? null : Number(v));
+const dateOnly = (v: unknown) => (v ? String(v).slice(0, 10) : null);
 
 export const toOrg = (r: Row): Organization => ({
   id: r.id,
@@ -88,6 +89,10 @@ export const toAsset = (r: Row): Asset => ({
   condition: r.condition,
   value: num(r.value),
   notes: r.notes,
+  purchasedOn: dateOnly(r.purchased_on),
+  warrantyUntil: dateOnly(r.warranty_until),
+  usefulLifeMonths: r.useful_life_months ?? null,
+  residualValue: num(r.residual_value),
   createdAt: iso(r.created_at)!,
   updatedAt: iso(r.updated_at)!,
 });

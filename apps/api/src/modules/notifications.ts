@@ -7,6 +7,7 @@ import { AppError } from '../lib/errors';
 import type { Messenger, WhatsappTemplate } from '../lib/messenger';
 import { ROLES } from '../plugins/auth';
 import { paging } from './context';
+import { assertFeature, hasFeature } from './entitlements';
 
 const MAX_ATTEMPTS = 3;
 const DAY_MS = 86_400_000;
@@ -77,7 +78,8 @@ export function createNotifier(db: Db, clock: Clock, messenger: Messenger, appUr
       const base = { orgId: r.org_id, loanId: r.id, borrowerId: r.borrower_id, kind: notice.kind, subject, body };
       const key = `loan:${r.id}:${notice.kind}:${late ? notice.seq : 0}`;
       if (settings.email && r.email) await enqueue({ ...base, channel: 'email', recipient: r.email, key: `${key}:email` });
-      const phone = settings.whatsapp ? normalizePhone(r.phone, messenger.defaultCountry) : null;
+      // WhatsApp es de planes con «avisos por WhatsApp»; si el plan bajó, se sigue avisando por correo
+      const phone = settings.whatsapp && (await hasFeature(db.pool, r.org_id, 'avisos_whatsapp', now)) ? normalizePhone(r.phone, messenger.defaultCountry) : null;
       if (phone) {
         await enqueue({ ...base, channel: 'whatsapp', recipient: phone, params: [r.full_name, item, when, r.org_name], key: `${key}:whatsapp` });
       }
@@ -227,7 +229,8 @@ const isTimezone = (tz: string) => {
   }
 };
 
-export async function notificationRoutes(app: FastifyInstance, { db, notifier }: { db: Db; notifier: Notifier }) {
+export async function notificationRoutes(app: FastifyInstance, { db, notifier, clock }: { db: Db; notifier: Notifier; clock: Clock }) {
+  const clockNow = () => clock.now();
   const manage = { preHandler: app.requireAuth(ROLES.manage) };
   const channels = () => {
     const state = (send: unknown) => (notifier.messenger.simulated ? 'simulado' : send ? 'listo' : 'sin_configurar');
@@ -253,6 +256,8 @@ export async function notificationRoutes(app: FastifyInstance, { db, notifier }:
       .partial()
       .parse(req.body);
     const current = await settings(req.user.orgId);
+    // Encender WhatsApp exige el plan; si ya estaba encendido (y se bajó de plan) se puede guardar lo demás: no se envía igual
+    if (patch.whatsapp && !current.settings.whatsapp) await assertFeature(db.pool, req.user.orgId, 'avisos_whatsapp', clockNow());
     await db.pool.query('UPDATE organizations SET notify = $2, timezone = coalesce($3, timezone) WHERE id = $1', [
       req.user.orgId, { ...current.settings, ...patch }, timezone ?? null,
     ]);
@@ -262,6 +267,7 @@ export async function notificationRoutes(app: FastifyInstance, { db, notifier }:
   // Cada prueba puede costar un mensaje real: pocas por minuto.
   app.post('/notifications/test', { ...manage, config: { rateLimit: { max: 5, timeWindow: '1 minute' } } }, async (req) => {
     const body = z.object({ channel: z.enum(['email', 'whatsapp']), phone: z.string().max(40).optional() }).parse(req.body);
+    if (body.channel === 'whatsapp') await assertFeature(db.pool, req.user.orgId, 'avisos_whatsapp', clockNow());
     const u = (
       await db.pool.query('SELECT u.email, o.name FROM users u JOIN organizations o ON o.id = u.org_id WHERE u.id = $1', [req.user.sub])
     ).rows[0];

@@ -37,7 +37,7 @@ export async function assistantRoutes(app: FastifyInstance, { db, clock, insight
     return { enabled };
   });
 
-  app.post('/assistant/ask', { preHandler: [app.requireAuth(ROLES.operate), app.requireFeature('asistente')], config: { rateLimit: { max: 15, timeWindow: '1 minute' } } }, async (req) => {
+  app.post('/assistant/ask', { preHandler: app.requireAuth(ROLES.operate), config: { rateLimit: { max: 15, timeWindow: '1 minute' } } }, async (req) => {
     const { turns } = z
       .object({ turns: z.array(z.object({ role: z.enum(['user', 'assistant']), text: z.string().trim().min(1).max(4000) })).min(1).max(12) })
       .parse(req.body);

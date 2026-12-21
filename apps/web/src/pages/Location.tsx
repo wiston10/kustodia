@@ -5,7 +5,7 @@ import type { Route } from '../App';
 import { api } from '../lib/api';
 import { fmtDate, relative } from '../lib/format';
 import { here } from '../lib/geo';
-import { Alert, Button, Card, Empty, Field, inputCls, PageHeader, useLoad } from '../ui';
+import { Alert, Button, Card, Empty, Field, inputCls, PageHeader, useLoad, confirmDialog } from '../ui';
 import { AssetPick, type Picked } from './Pickers';
 import { Once } from './Integrations';
 
@@ -122,7 +122,7 @@ function ZonesCard({ zones, manage, run }: { zones: Zone[]; manage: boolean; run
         {zones.map((z) => (
           <li key={z.id} className="flex items-center justify-between py-2">
             <span>{z.name} <span className="text-slate-500">· {z.radiusM} m a la redonda</span></span>
-            {manage && <Button variant="ghost" aria-label={`Borrar ${z.name}`} onClick={() => confirm(`¿Borrar la zona ${z.name}?`) && run(() => api(`/zones/${z.id}`, { method: 'DELETE' }))}><Trash2 size={16} /></Button>}
+            {manage && <Button variant="ghost" aria-label={`Borrar ${z.name}`} onClick={async () => (await confirmDialog(`¿Borrar la zona ${z.name}?`)) && run(() => api(`/zones/${z.id}`, { method: 'DELETE' }))}><Trash2 size={16} /></Button>}
           </li>
         ))}
         {zones.length === 0 && <li className="py-2 text-slate-500">Sin zonas no hay avisos de salida.</li>}
@@ -173,7 +173,7 @@ function TrackersCard({ trackers, manage, run }: { trackers: Tracker[]; manage: 
                   {TRACKER_LABEL[t.kind]} · {t.lastSeenAt ? `reportó ${relative(t.lastSeenAt)}` : 'sin reportes'}{t.battery !== null ? ` · batería ${t.battery} %` : ''}
                 </div>
               </div>
-              {manage && <Button variant="ghost" aria-label={`Quitar rastreador de ${t.assetName}`} onClick={() => confirm('¿Quitar este rastreador?') && run(() => api(`/trackers/${t.id}`, { method: 'DELETE' }))}><Trash2 size={16} /></Button>}
+              {manage && <Button variant="ghost" aria-label={`Quitar rastreador de ${t.assetName}`} onClick={async () => (await confirmDialog('¿Quitar este rastreador?')) && run(() => api(`/trackers/${t.id}`, { method: 'DELETE' }))}><Trash2 size={16} /></Button>}
             </div>
             {manage && t.kind === 'simulado' && (
               <div className="flex gap-2">

@@ -11,7 +11,7 @@ No hay microservicios; cada dominio es un módulo dentro de la API.
 | Base de datos | `db/migrations/*.sql`, migrador en `apps/api/src/db/migrate.ts` | MariaDB 10.11. Migraciones solo hacia adelante y aditivas; cada archivo dice cómo deshacerlo. |
 | Capa SQL | `apps/api/src/db/db.ts` | El SQL se escribe con `$1…$n` y se traduce a `?`. Emula `UPDATE … RETURNING`. Conexión con `ANSI_QUOTES`. |
 | Tareas periódicas | `apps/api/src/jobs.ts` | Vencimiento de planes, excepciones vencidas, avisos, webhooks y purgas. Candado `GET_LOCK` para correr una sola a la vez. En Hostinger las dispara un cron (`POST /api/v1/internal/jobs`). |
-| Web | `apps/web/src` | React 19 + Vite + Tailwind 4. PWA con cola sin conexión para el escáner (`lib/offlineQueue.ts`). |
+| Web | `apps/web/src` | React 19 + Vite + Tailwind 4. PWA con cola sin conexión para el escáner (`lib/offlineQueue.ts`). Rutas con dirección en `lib/router.ts`; componentes y tokens en `ui/` e `index.css` (ver [design-system.md](design-system.md)). |
 | Compartido | `packages/shared/src` | Tipos, reglas puras, planes y capacidades. Lo usan la API y la web. |
 | App móvil | `mobile/` | Envoltorio Capacitor de la web. |
 
@@ -31,6 +31,13 @@ No hay microservicios; cada dominio es un módulo dentro de la API.
 - Excepciones por organización: tabla `org_entitlement_overrides` (motivo, vigencia, quién; se revocan, no se borran).
 - `organizations.asset_limit` es una copia del límite efectivo (`syncAssetLimits` en `planService.ts`).
 - Ver `docs/planes-y-entitlements.md`.
+
+## Panel y centro de operaciones
+
+`GET /dashboard` devuelve, además de las cifras, `attention`: lo que requiere intervención (préstamos vencidos, Habeas Data
+por vencer, solicitudes pendientes, traslados en camino, mantenimiento abierto, reservas de las próximas 24 horas y
+cercanía al límite del plan), con su gravedad y el caso más antiguo. Solo agrega lo que ya registran los módulos y cada
+rol ve lo que puede resolver (`apps/api/src/modules/dashboard.ts`).
 
 ## Seguridad web
 

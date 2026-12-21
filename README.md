@@ -545,3 +545,5 @@ Todas las rutas cuelgan de `/api/v1`.
 - [Arquitectura](docs/arquitectura.md)
 - [Planes y capacidades (entitlements)](docs/planes-y-entitlements.md)
 - [Definiciones de métricas](docs/metricas.md)
+- [Sistema de diseño de la web](docs/design-system.md)
+- [Ciclo de vida y valor del activo](docs/ciclo-de-vida.md)
