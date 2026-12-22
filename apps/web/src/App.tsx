@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useState, type ReactNode } from 'react';
-import { BarChart3, Boxes, Building2, LayoutDashboard, CalendarDays, Inbox, Lock, LogOut, MapPin, Menu, ScanLine, Settings, Users, ArrowLeftRight, Sparkles, WifiOff, type LucideIcon } from 'lucide-react';
+import { BarChart3, Boxes, Building2, LayoutDashboard, CalendarDays, Inbox, ListChecks, Lock, LogOut, MapPin, Menu, ScanLine, Settings, Users, ArrowLeftRight, Sparkles, WifiOff, type LucideIcon } from 'lucide-react';
 import type { Feature } from '@kustodia/shared';
 import { API_BASE, api, session, setUnauthorizedHandler, type SessionInfo } from './lib/api';
 import { cachedSession, refreshSnapshot } from './lib/offlineData';
@@ -9,6 +9,7 @@ import { BrandMark } from './pages/Branding';
 import { AuthPage } from './pages/Auth';
 import { Landing } from './pages/Landing';
 import { DashboardPage } from './pages/Dashboard';
+import { OperationsPage } from './pages/Operations';
 import { ScanPage } from './pages/Scan';
 import { CalendarPage } from './pages/Calendar';
 import { AssetsPage } from './pages/Assets';
@@ -48,6 +49,7 @@ const NAV_GROUPS: { label: string; items: NavItem[] }[] = [
     label: 'Operación',
     items: [
       { page: 'panel', label: 'Panel', icon: LayoutDashboard },
+      { page: 'operaciones', label: 'Operaciones', icon: ListChecks },
       { page: 'escanear', label: 'Escanear', icon: ScanLine },
       { page: 'prestamos', label: 'Préstamos', icon: ArrowLeftRight },
       { page: 'reservas', label: 'Calendario', icon: CalendarDays },
@@ -365,6 +367,7 @@ function Shell({ info, route, setRoute, login, logout, online, pending, setPendi
 
       <main id="contenido" tabIndex={-1} className="mx-auto max-w-6xl p-4 outline-none md:p-8">
         {route.page === 'panel' && <DashboardPage go={go} can={can} />}
+        {route.page === 'operaciones' && <OperationsPage go={go} can={can} />}
         {route.page === 'escanear' && <ScanPage org={info.org} canManage={can.manage} preset={route.preset} onQueued={() => setPending(queue.pending().length)} />}
         {route.page === 'prestamos' && <LoansPage id={route.id} go={go} can={can} />}
         {route.page === 'reservas' && <CalendarPage go={go} can={can} asset={route.asset} />}

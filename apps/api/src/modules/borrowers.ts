@@ -2,6 +2,7 @@ import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
 import { normalizeCode, type ImportResult } from '@kustodia/shared';
 import type { Db } from '../db/db';
+import type { Clock } from '../lib/clock';
 import { isUniqueViolation } from '../db/db';
 import { AppError } from '../lib/errors';
 import { ROLES } from '../plugins/auth';
@@ -43,7 +44,7 @@ export const BORROWER_SELECT = `
          (SELECT count(*) FROM loans l WHERE l.borrower_id = b.id AND l.returned_at IS NULL) AS open_loans
     FROM borrowers b`;
 
-export async function borrowerRoutes(app: FastifyInstance, { db }: { db: Db }) {
+export async function borrowerRoutes(app: FastifyInstance, { db, clock }: { db: Db; clock?: Clock }) {
   app.get('/borrowers', { preHandler: app.requireAuth(ROLES.read) }, async (req) => {
     const q = paging.extend({ search: z.string().trim().max(100).optional(), blocked: z.enum(['true']).optional() }).parse(req.query);
     const params: unknown[] = [req.user.orgId];
@@ -162,9 +163,10 @@ export async function borrowerRoutes(app: FastifyInstance, { db }: { db: Db }) {
     const { active } = z.object({ active: z.enum(['true', 'false']).default('true') }).parse(req.query);
     const { rows } = await db.pool.query(
       `SELECT s.*, b.full_name AS borrower_name FROM sanctions s JOIN borrowers b ON b.id = s.borrower_id
-        WHERE s.org_id = $1 ${active === 'true' ? "AND s.lifted_at IS NULL AND (s.ends_at IS NULL OR s.ends_at > now(3))" : ''}
+        WHERE s.org_id = $1 ${active === 'true' ? 'AND s.lifted_at IS NULL AND (s.ends_at IS NULL OR s.ends_at > $2)' : ''}
         ORDER BY s.created_at DESC LIMIT 500`,
-      [req.user.orgId]
+      // Con el reloj de la app (el mismo con que se crean las sanciones), no con el de la base
+      [req.user.orgId, clock?.now() ?? new Date()]
     );
     return { items: rows.map(toSanction) };
   });

@@ -37,7 +37,14 @@ No hay microservicios; cada dominio es un módulo dentro de la API.
 `GET /dashboard` devuelve, además de las cifras, `attention`: lo que requiere intervención (préstamos vencidos, Habeas Data
 por vencer, solicitudes pendientes, traslados en camino, mantenimiento abierto, reservas de las próximas 24 horas y
 cercanía al límite del plan), con su gravedad y el caso más antiguo. Solo agrega lo que ya registran los módulos y cada
-rol ve lo que puede resolver (`apps/api/src/modules/dashboard.ts`).
+rol ve lo que puede resolver (`apps/api/src/modules/dashboard.ts`). Solo cuenta secciones que el plan incluye, y suma las
+garantías que vencen en 30 días.
+
+`GET /operations?siteId=` (`apps/api/src/modules/operations.ts`) es el **Centro de operaciones** (`/operaciones` en la web):
+las mismas colas con sus casos (los primeros 25 y el total) más «vencen en las próximas 24 horas», filtradas por sede.
+Cada cola declara qué rol la ve y qué sección del plan necesita; no tiene reglas propias. Las acciones de la pantalla
+(recibir, entregar, aprobar, rechazar, recibir un traslado) usan los servicios de siempre, con sus permisos y reglas.
+Se actualiza cada minuto.
 
 ## Seguridad web
 

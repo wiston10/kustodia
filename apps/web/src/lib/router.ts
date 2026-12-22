@@ -16,6 +16,7 @@ export type SettingsSection = (typeof SETTINGS_SECTIONS)[number];
 
 export type Route =
   | { page: 'panel' }
+  | { page: 'operaciones' }
   | { page: 'escanear'; preset?: ScanPreset }
   | { page: 'reservas'; asset?: Picked }
   | { page: 'activos'; id?: string; warranty?: WarrantyFilter }
@@ -33,7 +34,7 @@ export type Page = Route['page'];
 export type WarrantyFilter = 'por_vencer' | 'vencida';
 const WARRANTY_FILTERS: WarrantyFilter[] = ['por_vencer', 'vencida'];
 
-const SIMPLE: Page[] = ['panel', 'escanear', 'reservas', 'solicitudes', 'sedes', 'ubicacion', 'informes', 'asistente'];
+const SIMPLE: Page[] = ['panel', 'operaciones', 'escanear', 'reservas', 'solicitudes', 'sedes', 'ubicacion', 'informes', 'asistente'];
 const WITH_ID: Page[] = ['activos', 'personas', 'prestamos'];
 const ID = /^[\w-]{1,64}$/;
 

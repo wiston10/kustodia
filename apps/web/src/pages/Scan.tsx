@@ -26,15 +26,16 @@ interface Seen {
 type Mode = 'prestar' | 'devolver';
 type Result = { kind: 'ok' | 'queued' | 'error' | 'warn'; text: string };
 
-/** Datos ya conocidos al llegar desde una reserva. */
+/** Datos ya conocidos al llegar desde una reserva o desde el Centro de operaciones (para recibir). */
 export interface ScanPreset {
   assetCode: string;
-  borrowerCode: string;
-  dueAt: string;
+  borrowerCode?: string;
+  dueAt?: string;
+  mode?: Mode;
 }
 
 export function ScanPage({ org, onQueued, preset, canManage }: { canManage: boolean; org: Organization; onQueued: () => void; preset?: ScanPreset }) {
-  const [mode, setMode] = useState<Mode>('prestar');
+  const [mode, setMode] = useState<Mode>(preset?.mode ?? 'prestar');
   const [assetCode, setAssetCode] = useState(preset?.assetCode ?? '');
   const [borrowerCode, setBorrowerCode] = useState(preset?.borrowerCode ?? '');
   const [assetInfo, setAssetInfo] = useState<Seen | null>(null);

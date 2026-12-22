@@ -42,3 +42,10 @@ describe('filtro de garantía', () => {
     expect(parseRoute('/activos', '?garantia=otra')).toEqual({ page: 'activos' });
   });
 });
+
+describe('centro de operaciones', () => {
+  it('tiene su dirección', () => {
+    expect(parseRoute('/operaciones')).toEqual({ page: 'operaciones' });
+    expect(routePath({ page: 'operaciones' })).toBe('/operaciones');
+  });
+});

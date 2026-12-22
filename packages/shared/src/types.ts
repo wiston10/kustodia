@@ -329,3 +329,42 @@ export interface OfflineSnapshot {
   borrowers: Array<{ code: string; cardCode?: string | null; fullName: string; blocked: boolean }>;
   categories: AssetCategory[];
 }
+
+/** Centro de operaciones: cada cola de pendientes con sus casos (GET /operations). */
+export type OperationsQueueKind =
+  | 'prestamos_vencidos'
+  | 'vencen_hoy'
+  | 'solicitudes_pendientes'
+  | 'reservas_proximas'
+  | 'traslados_en_transito'
+  | 'mantenimiento_abierto'
+  | 'garantias_por_vencer'
+  | 'habeas_data';
+
+export interface OperationsItem {
+  id: string;
+  title: string;
+  subtitle: string;
+  /** Fecha que ordena la cola: vencimiento, llegada, inicio o salida. */
+  at: string | null;
+  /** Ya pasó la fecha (vencido, atrasado). */
+  late: boolean;
+  assetId?: string;
+  assetCode?: string;
+  borrowerId?: string;
+  borrowerCode?: string;
+  loanId?: string;
+}
+
+export interface OperationsQueue {
+  kind: OperationsQueueKind;
+  /** Total de casos; `items` trae los primeros 25. */
+  count: number;
+  severity: 'alta' | 'media' | 'baja';
+  items: OperationsItem[];
+}
+
+export interface OperationsBoard {
+  generatedAt: string;
+  queues: OperationsQueue[];
+}

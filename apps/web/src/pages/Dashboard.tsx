@@ -93,9 +93,18 @@ export function DashboardPage({ go, can }: { go: (r: Route) => void; can: Can })
       <PageHeader title="Panel" description={new Intl.DateTimeFormat('es-CO', { dateStyle: 'full' }).format(new Date())} />
 
       <section aria-labelledby="atencion" className="mb-6">
-        <h2 id="atencion" className="mb-2 text-sm font-semibold uppercase tracking-wide text-ink-subtle">
-          Requiere intervención
-        </h2>
+        <div className="mb-2 flex items-baseline justify-between gap-2">
+          <h2 id="atencion" className="text-sm font-semibold uppercase tracking-wide text-ink-subtle">
+            Requiere intervención
+          </h2>
+          <a
+            href="/operaciones"
+            onClick={(e) => (e.preventDefault(), go({ page: 'operaciones' }))}
+            className="text-sm font-medium text-brand-700 underline"
+          >
+            Abrir el centro de operaciones
+          </a>
+        </div>
         <Card className="p-0">
           {!data ? (
             <SkeletonRows rows={3} />

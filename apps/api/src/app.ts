@@ -31,6 +31,7 @@ import { portalRoutes } from './modules/portal';
 import { createDecisions, requestRoutes } from './modules/requests';
 import { reservationRoutes } from './modules/reservations';
 import { dashboardRoutes } from './modules/dashboard';
+import { operationsRoutes } from './modules/operations';
 import { auditHook, auditRoutes } from './modules/audit';
 import { offlineRoutes } from './modules/offline';
 import { reportRoutes } from './modules/reports';
@@ -148,7 +149,7 @@ export async function buildApp(deps: AppDeps) {
       await v1.register(assetRoutes, { db, clock });
       await v1.register(importRoutes, { db, clock });
       await v1.register(siteRoutes, { db, clock });
-      await v1.register(borrowerRoutes, { db });
+      await v1.register(borrowerRoutes, { db, clock });
       await v1.register(loanRoutes, { db, loans, clock });
       await v1.register(requestRoutes, { db, clock, decisions });
       await v1.register(portalRoutes, { db, clock, messenger: notifier.messenger, appUrl, decisions, privacy });
@@ -160,6 +161,7 @@ export async function buildApp(deps: AppDeps) {
       await v1.register(reservationRoutes, { db, clock });
       await v1.register(notificationRoutes, { db, notifier, clock });
       await v1.register(dashboardRoutes, { db, clock });
+      await v1.register(operationsRoutes, { db, clock });
       v1.get('/openapi.json', async () => openapi(deps.billing?.appUrl ?? 'http://localhost:3000'));
       await v1.register(apiKeyRoutes, { db, clock });
       await v1.register(webhookRoutes, { db, clock, sender, allowPrivate });
