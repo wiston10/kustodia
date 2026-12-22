@@ -29,7 +29,7 @@ export function createNotifier(db: Db, clock: Clock, messenger: Messenger, appUr
     orgId: string;
     loanId?: string;
     borrowerId?: string;
-    kind: 'por_vencer' | 'vencido' | 'plan' | 'prueba' | 'solicitud' | 'zona' | 'incidencia' | 'aprobacion' | 'resumen';
+    kind: 'por_vencer' | 'vencido' | 'plan' | 'prueba' | 'solicitud' | 'zona' | 'incidencia' | 'aprobacion' | 'resumen' | 'regla';
     channel: NotifyChannel;
     recipient: string;
     subject: string;
@@ -195,6 +195,10 @@ export function createNotifier(db: Db, clock: Clock, messenger: Messenger, appUr
     /** Resumen semanal al dueño o un administrador. `key` evita mandarlo dos veces la misma semana. */
     async digestEmail(n: { orgId: string; recipient: string; subject: string; body: string; key: string }) {
       await enqueue({ ...n, kind: 'resumen', channel: 'email' });
+    },
+    /** Correo que manda una regla automática. */
+    async ruleEmail(n: { orgId: string; recipient: string; subject: string; body: string; key: string }) {
+      await enqueue({ ...n, kind: 'regla', channel: 'email' });
     },
     appUrl,
     /** Le avisa por correo a quien le asignan una incidencia. Sale con la siguiente tanda de avisos. */

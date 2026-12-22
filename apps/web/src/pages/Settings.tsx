@@ -7,6 +7,7 @@ import { BillingPage } from './Billing';
 import type { Route } from '../App';
 import { SETTINGS_SECTIONS, type SettingsSection } from '../lib/router';
 import { ApiKeysCard, EventsCard, WebhooksCard } from './Integrations';
+import { AutomationsCard } from './Automations';
 import { BrandingCard } from './Branding';
 import { PrivacyCard } from './Privacy';
 import { AssistantCard } from './Assistant';
@@ -104,6 +105,7 @@ export function SettingsPage({
                 <ApiKeysCard />
                 <WebhooksCard />
                 <EventsCard />
+                <AutomationsCard />
               </>
             ) : (
               <LockedCard feature="api_webhooks" manage />

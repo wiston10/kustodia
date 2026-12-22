@@ -163,7 +163,7 @@ export const FEATURE_ROUTES: Array<[Method, RegExp, Feature]> = [
   ['POST', /^\/assistant\/ask$/, 'asistente'],
   ['GET', /^\/assistant\/(anomalies|digest\/preview)$/, 'asistente'],
   ['*', /^\/(location\/|zones|trackers(?!\/ingest))/, 'ubicacion'],
-  ['*', /^\/(api-keys|webhooks|events)(\/|$)/, 'api_webhooks'],
+  ['*', /^\/(api-keys|webhooks|events|automations)(\/|$)/, 'api_webhooks'],
   ['*', /^\/lockers(\/|$)/, 'lockers'],
   ['PATCH', /^\/branding$/, 'marca_blanca'],
 ];

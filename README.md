@@ -559,3 +559,4 @@ Todas las rutas cuelgan de `/api/v1`.
 - [Indicadores entre sedes](docs/indicadores.md)
 - [Asistente: anomalías y resumen semanal](docs/asistente.md)
 - [Consola comercial](docs/consola-comercial.md)
+- [Reglas automáticas](docs/reglas.md)

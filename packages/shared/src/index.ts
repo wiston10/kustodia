@@ -22,3 +22,4 @@ export * from './approvals';
 export * from './kpis';
 export * from './anomalies';
 export * from './commercial';
+export * from './automation';

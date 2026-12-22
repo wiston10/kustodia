@@ -35,6 +35,7 @@ import { operationsRoutes } from './modules/operations';
 import { incidentRoutes } from './modules/incidents';
 import { approvalRuleRoutes, runApprovalNotices } from './modules/approvals';
 import { runWeeklyDigest } from './modules/digest';
+import { automationRoutes, runAutomations } from './modules/automation';
 import { domainEventRoutes } from './modules/domainEvents';
 import { auditHook, auditRoutes } from './modules/audit';
 import { offlineRoutes } from './modules/offline';
@@ -172,6 +173,7 @@ export async function buildApp(deps: AppDeps) {
       await v1.register(apiKeyRoutes, { db, clock });
       await v1.register(webhookRoutes, { db, clock, sender, allowPrivate });
       await v1.register(domainEventRoutes, { db });
+      await v1.register(automationRoutes, { db, clock });
       await v1.register(offlineRoutes, { db, clock });
       await v1.register(reportRoutes, { db, clock });
       await v1.register(insightRoutes, { db, insights });
@@ -191,6 +193,7 @@ export async function buildApp(deps: AppDeps) {
         { name: 'excepciones comerciales vencidas', run: () => syncAssetLimits(db.pool, clock.now()) },
         { name: 'aprobaciones', run: () => runApprovalNotices(db, clock, notifier) },
         { name: 'resumen semanal', run: () => runWeeklyDigest(db, clock, notifier) },
+        { name: 'reglas automáticas', run: () => runAutomations(db, clock, notifier) },
         { name: 'avisos', run: () => notifier.run() },
         { name: 'webhooks', run: () => sender.run() },
         { name: 'firmas y fotos antiguas', run: () => privacy.purgeImages() },
