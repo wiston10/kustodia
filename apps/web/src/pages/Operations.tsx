@@ -93,7 +93,7 @@ export function OperationsPage({ go, can }: { go: Go; can: Can }) {
           </div>
         </Card>
       )}
-      <div className="grid gap-4 lg:grid-cols-2">
+      <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
         {pending.map((q) => (
           <QueueCard key={q.kind} q={q} go={go} can={can} onChange={board.reload} />
         ))}

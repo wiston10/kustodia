@@ -18,6 +18,7 @@ import {
   Landmark,
   LockKeyhole,
   MapPin,
+  Menu,
   Palette,
   PartyPopper,
   PenLine,
@@ -29,6 +30,7 @@ import {
   UserRound,
   WifiOff,
   Workflow,
+  X,
 } from 'lucide-react';
 import { DEFAULT_PLAN_PRICES_COP, PLAN_LABEL, PLAN_ASSET_LIMITS, TRIAL_DAYS, type Plan, type PublicPlans } from '@kustodia/shared';
 import { planIncludes } from '../lib/planContents';
@@ -47,6 +49,9 @@ const FALLBACK: PublicPlans = {
   providers: [],
   apps: { ios: null, android: null },
 };
+
+/** Los que se pueden probar al registrarse (la API no abre prueba de Empresarial). */
+const TRIAL_PLANS: Plan[] = ['basico', 'pro'];
 
 const PLAN_PITCH: Record<Plan, string> = {
   gratis: 'Para empezar hoy, sin tarjeta.',
@@ -115,6 +120,7 @@ const FAQ = [
 export function Landing() {
   const [offer, setOffer] = useState<PublicPlans>(FALLBACK);
   useEffect(() => {
+    document.title = 'Kustodia · Préstamo y custodia de activos con QR';
     api<PublicPlans>('/public/plans').then(setOffer).catch(() => {});
   }, []);
   const signup = offer.signupOpen;
@@ -137,7 +143,22 @@ export function Landing() {
   );
 }
 
+const NAV_LINKS = [
+  { href: '#funciones', label: 'Funciones' },
+  { href: '#sectores', label: 'Sectores' },
+  { href: '#planes', label: 'Planes' },
+  { href: '#app', label: 'App' },
+];
+
 function Header({ signup }: { signup: boolean }) {
+  const [open, setOpen] = useState(false);
+  useEffect(() => {
+    if (!open) return;
+    const onKey = (e: KeyboardEvent) => e.key === 'Escape' && setOpen(false);
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [open]);
+
   return (
     <header className="sticky top-0 z-30 border-b border-white/10 bg-slate-950/80 backdrop-blur">
       <nav className="mx-auto flex max-w-6xl items-center justify-between gap-4 px-4 py-3 md:px-6" aria-label="Principal">
@@ -145,16 +166,33 @@ function Header({ signup }: { signup: boolean }) {
           <img src="/icon.svg" alt="" className="h-8 w-8" /> Kustodia
         </a>
         <div className="hidden items-center gap-6 text-sm text-slate-300 md:flex">
-          <a href="#funciones" className="hover:text-white">Funciones</a>
-          <a href="#sectores" className="hover:text-white">Sectores</a>
-          <a href="#planes" className="hover:text-white">Planes</a>
-          <a href="#app" className="hover:text-white">App</a>
+          {NAV_LINKS.map((l) => (
+            <a key={l.href} href={l.href} className="hover:text-white">{l.label}</a>
+          ))}
         </div>
         <div className="flex items-center gap-2 text-sm font-semibold">
           <a href="/entrar" className="rounded-lg px-3 py-2 text-slate-200 hover:bg-white/10">Ingresar</a>
           {signup && <a href="/registro" className="hidden rounded-lg bg-turquesa-400 px-3 py-2 text-slate-950 hover:bg-turquesa-300 sm:inline-block">Probar gratis</a>}
+          <button
+            type="button"
+            onClick={() => setOpen(!open)}
+            aria-expanded={open}
+            aria-controls="menu-landing"
+            aria-label={open ? 'Cerrar menú' : 'Abrir menú'}
+            className="grid h-10 w-10 place-items-center rounded-lg text-slate-200 hover:bg-white/10 md:hidden"
+          >
+            {open ? <X size={22} aria-hidden /> : <Menu size={22} aria-hidden />}
+          </button>
         </div>
       </nav>
+      {open && (
+        <nav id="menu-landing" aria-label="Secciones" className="border-t border-white/10 bg-slate-950 px-4 py-3 md:hidden">
+          {NAV_LINKS.map((l) => (
+            <a key={l.href} href={l.href} onClick={() => setOpen(false)} className="block rounded-lg px-3 py-3 font-medium text-slate-200 hover:bg-white/10">{l.label}</a>
+          ))}
+          {signup && <a href="/registro" className="mt-2 block rounded-lg bg-turquesa-400 px-3 py-3 text-center font-semibold text-slate-950 hover:bg-turquesa-300 sm:hidden">Probar gratis</a>}
+        </nav>
+      )}
     </header>
   );
 }
@@ -188,7 +226,7 @@ function Hero({ signup, trialDays }: { signup: boolean; trialDays: number }) {
               Descarga la app
             </a>
           </div>
-          <p className="mt-4 text-sm text-slate-400">Plan gratis para siempre · {trialDays} días de prueba en los planes pagos · Sin tarjeta</p>
+          <p className="mt-4 text-sm text-slate-400">Plan gratis para siempre · {trialDays} días de prueba en Básico y Pro · Sin tarjeta</p>
         </div>
         <PhoneMock />
       </div>
@@ -244,11 +282,11 @@ function PhoneMock() {
           </div>
         </div>
       </div>
-      <div className="absolute -bottom-5 -left-4 hidden rounded-2xl bg-white p-3 text-slate-900 shadow-xl sm:block">
+      <div className="absolute -bottom-9 -left-4 hidden rounded-2xl bg-white p-3 text-slate-900 shadow-xl sm:block">
         <div className="flex items-center gap-2 text-xs font-semibold"><Bell size={14} className="text-turquesa-700" /> Aviso enviado</div>
         <div className="text-[10px] text-slate-500">WhatsApp a Ana Pérez</div>
       </div>
-      <div className="absolute -right-4 top-24 hidden rounded-2xl bg-white p-3 text-slate-900 shadow-xl sm:block">
+      <div className="absolute -right-4 -top-6 hidden rounded-2xl bg-white p-3 text-slate-900 shadow-xl sm:block">
         <div className="flex items-center gap-2 text-xs font-semibold"><LockKeyhole size={14} className="text-turquesa-700" /> Locker 3 abierto</div>
         <div className="text-[10px] text-slate-500">Con el carnet</div>
       </div>
@@ -259,8 +297,8 @@ function PhoneMock() {
 function Section({ id, eyebrow, title, intro, children, dark = false }: { id?: string; eyebrow: string; title: string; intro?: string; children: ReactNode; dark?: boolean }) {
   return (
     <section id={id} className={`scroll-mt-16 ${dark ? 'bg-slate-950 text-white' : ''}`}>
-      <div className="mx-auto max-w-6xl px-4 py-20 md:px-6">
-        <div className="mx-auto mb-12 max-w-2xl text-center">
+      <div className="mx-auto max-w-6xl px-4 py-14 md:px-6 md:py-20">
+        <div className="mx-auto mb-10 max-w-2xl md:mb-12 text-center">
           <p className={`text-sm font-semibold uppercase tracking-widest ${dark ? 'text-turquesa-300' : 'text-turquesa-700'}`}>{eyebrow}</p>
           <h2 className="mt-2 text-3xl font-extrabold tracking-tight md:text-4xl">{title}</h2>
           {intro && <p className={`mt-4 text-lg ${dark ? 'text-slate-300' : 'text-slate-600'}`}>{intro}</p>}
@@ -292,8 +330,8 @@ function Sectors() {
 function Features() {
   return (
     <section id="funciones" className="scroll-mt-16 bg-slate-50">
-      <div className="mx-auto max-w-6xl px-4 py-20 md:px-6">
-        <div className="mx-auto mb-12 max-w-2xl text-center">
+      <div className="mx-auto max-w-6xl px-4 py-14 md:px-6 md:py-20">
+        <div className="mx-auto mb-10 max-w-2xl md:mb-12 text-center">
           <p className="text-sm font-semibold uppercase tracking-widest text-turquesa-700">Funciones</p>
           <h2 className="mt-2 text-3xl font-extrabold tracking-tight md:text-4xl">Adiós al cuaderno y a la hoja de cálculo</h2>
           <p className="mt-4 text-lg text-slate-600">Todo lo que necesitas para prestar, recibir y no perder nada.</p>
@@ -360,11 +398,11 @@ function Trust() {
   ];
   return (
     <section className="bg-gradient-to-br from-turquesa-50 via-white to-sky-50">
-      <div className="mx-auto grid max-w-6xl gap-10 px-4 py-20 md:grid-cols-[1fr_1.4fr] md:px-6">
+      <div className="mx-auto grid max-w-6xl gap-10 px-4 py-14 md:grid-cols-[1fr_1.4fr] md:px-6 md:py-20">
         <div>
           <p className="text-sm font-semibold uppercase tracking-widest text-turquesa-700">Confianza</p>
           <h2 className="mt-2 text-3xl font-extrabold tracking-tight md:text-4xl">Tus datos y los de tu gente, protegidos</h2>
-          <p className="mt-4 text-lg text-slate-600">Cada cambio queda en un registro de auditoría que nadie puede borrar.</p>
+          <p className="mt-4 text-lg text-slate-600">Cada cambio queda en un registro de auditoría: quién lo hizo, qué cambió y cuándo.</p>
         </div>
         <div className="grid gap-4 sm:grid-cols-2">
           {items.map(({ icon: Icon, title, text }) => (
@@ -382,25 +420,26 @@ function Trust() {
 
 function Pricing({ offer }: { offer: PublicPlans }) {
   return (
-    <Section id="planes" eyebrow="Planes" title="Precios claros, en pesos" intro={`Empieza gratis y sube cuando lo necesites: cada plan suma secciones y capacidad. Los planes pagos traen ${offer.trialDays} días de prueba con todo lo del plan.`}>
+    <Section id="planes" eyebrow="Planes" title="Precios claros, en pesos" intro={`Empieza gratis y sube cuando lo necesites: cada plan suma secciones y capacidad. Básico y Pro traen ${offer.trialDays} días de prueba con todo lo del plan.`}>
       <div className="grid gap-4 md:grid-cols-2 lg:grid-cols-4">
         {offer.plans.map((p) => {
           const featured = p.plan === 'pro';
           return (
             <div key={p.plan} className={`relative flex flex-col rounded-3xl p-6 ${featured ? 'bg-slate-950 text-white shadow-2xl shadow-turquesa-900/30 ring-2 ring-turquesa-400' : 'border border-slate-200'}`}>
-              {featured && <span className="absolute -top-3 left-6 rounded-full bg-turquesa-400 px-3 py-0.5 text-xs font-bold text-slate-950">El más elegido</span>}
+              {featured && <span className="absolute -top-3 left-6 rounded-full bg-turquesa-400 px-3 py-0.5 text-xs font-bold text-slate-950">Recomendado</span>}
               <h3 className="text-lg font-bold">{p.label}</h3>
               <p className={`text-sm ${featured ? 'text-slate-300' : 'text-slate-600'}`}>{PLAN_PITCH[p.plan]}</p>
               <p className="mt-5 whitespace-nowrap">
-                <span className="text-4xl font-extrabold lg:text-3xl xl:text-4xl">{p.priceCop ? fmtCop(p.priceCop) : '$0'}</span>
+                <span className="text-4xl font-extrabold lg:text-3xl xl:text-4xl">{fmtCop(p.priceCop)}</span>
                 <span className={`text-sm ${featured ? 'text-slate-400' : 'text-slate-500'}`}> /mes</span>
               </p>
               <PlanContents plan={p.plan} assetLimit={p.assetLimit} featured={featured} />
               {offer.signupOpen && (
-                <a href="/registro" className={`mt-6 rounded-xl px-4 py-2.5 text-center font-semibold ${featured ? 'bg-turquesa-400 text-slate-950 hover:bg-turquesa-300' : 'bg-slate-100 hover:bg-slate-200'}`}>
-                  {p.plan === 'gratis' ? 'Crear cuenta' : 'Probar gratis'}
+                <a href={TRIAL_PLANS.includes(p.plan) ? `/registro?plan=${p.plan}` : '/registro'} className={`mt-6 rounded-xl px-4 py-2.5 text-center font-semibold ${featured ? 'bg-turquesa-400 text-slate-950 hover:bg-turquesa-300' : 'bg-slate-100 hover:bg-slate-200'}`}>
+                  {TRIAL_PLANS.includes(p.plan) ? `Probar ${offer.trialDays} días gratis` : 'Crear cuenta'}
                 </a>
               )}
+              {offer.signupOpen && p.plan === 'empresarial' && <p className="mt-2 text-center text-xs text-slate-500">Creas la cuenta gratis y subes a Empresarial desde Ajustes.</p>}
             </div>
           );
         })}

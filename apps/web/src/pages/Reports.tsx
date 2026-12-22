@@ -92,7 +92,7 @@ function Charts({ m, go }: { m: Metrics; go: Go }) {
         ))}
       </div>
       <Periods m={m} />
-      <div className="mt-4 grid gap-4 md:grid-cols-2">
+      <div className="mt-4 grid grid-cols-1 gap-4 md:grid-cols-2">
         <Bars title="Activos más usados" unit="préstamos" rows={m.topAssets.map((a) => ({ key: a.id, name: a.name, note: a.code, value: a.loans, tip: `${a.loans} préstamos · ${hours(a.hours)} en uso`, onClick: () => go({ page: 'activos', id: a.id }) }))} />
         <Bars title="Préstamos por sede" unit="préstamos" rows={m.sites.map((s) => ({ key: s.id, name: s.name, note: `${s.assets} activos${s.loans ? ` · ${pct(s.late, s.loans)} con retraso` : ''}`, value: s.loans, tip: `${s.loans} préstamos, ${s.late} con retraso` }))} />
         <Bars title="Préstamos por categoría" unit="préstamos" rows={m.categories.map((c) => ({ key: c.name, name: c.name, note: `${pct(c.late, c.loans)} con retraso`, value: c.loans, tip: `${c.loans} préstamos, ${c.late} con retraso` }))} />

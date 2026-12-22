@@ -1,4 +1,4 @@
-import { useRef, type KeyboardEvent } from 'react';
+import { useEffect, useRef, type KeyboardEvent } from 'react';
 
 export interface TabItem<K extends string> {
   key: K;
@@ -26,6 +26,14 @@ export function Tabs<K extends string>({
   variant?: 'line' | 'pill';
 }) {
   const refs = useRef<(HTMLButtonElement | null)[]>([]);
+  // En el celular las pestañas se deslizan: la activa siempre queda a la vista
+  const list = useRef<HTMLDivElement>(null);
+  const index = items.findIndex((t) => t.key === value);
+  useEffect(() => {
+    const box = list.current;
+    const tab = refs.current[index];
+    if (box && tab && box.scrollWidth > box.clientWidth) box.scrollLeft = tab.offsetLeft - (box.clientWidth - tab.offsetWidth) / 2;
+  }, [index]);
   const move = (e: KeyboardEvent, i: number) => {
     const last = items.length - 1;
     const next = e.key === 'ArrowRight' ? (i === last ? 0 : i + 1) : e.key === 'ArrowLeft' ? (i === 0 ? last : i - 1) : e.key === 'Home' ? 0 : e.key === 'End' ? last : -1;
@@ -36,9 +44,10 @@ export function Tabs<K extends string>({
   };
   return (
     <div
+      ref={list}
       role="tablist"
       aria-label={label}
-      className={variant === 'line' ? 'mb-4 flex gap-1 overflow-x-auto border-b border-line' : 'mb-4 flex flex-wrap gap-2'}
+      className={variant === 'line' ? 'relative mb-4 flex gap-1 overflow-x-auto border-b border-line' : 'mb-4 flex flex-wrap gap-2'}
     >
       {items.map((t, i) => {
         const active = t.key === value;

@@ -1,0 +1,7 @@
+User-agent: *
+Disallow: /api/
+Disallow: /plataforma
+Disallow: /portal/
+Disallow: /kiosco
+
+Sitemap: https://kustodia.dunamis.host/sitemap.xml

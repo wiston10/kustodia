@@ -19,6 +19,7 @@ import {
   type SupportLevel,
 } from '@kustodia/shared';
 import { api, type SessionInfo } from '../lib/api';
+import { paymentReturn } from '../lib/paymentReturn';
 import { fmtCop, fmtDate, fmtDay } from '../lib/format';
 import { Alert, Badge, Button, Card, DataTable, inputCls, SkeletonRows, useLoad, confirmDialog, type Tone } from '../ui';
 
@@ -39,13 +40,6 @@ const PROVIDER_LABEL: Record<BillingProvider, string> = {
   simulado: 'Pago simulado (solo pruebas)',
 };
 const PAYMENT_STATUS = { pendiente: 'Pendiente', aprobado: 'Aprobado', rechazado: 'Rechazado' };
-
-/** Lo que trae la pasarela al volver: /?pago=wompi&id=… o /?pago=stripe&session_id=… */
-export function paymentReturn(search: string) {
-  const q = new URLSearchParams(search);
-  const kind = q.get('pago');
-  return kind ? { kind, id: q.get('id') ?? q.get('session_id') } : null;
-}
 
 const STATUS: Record<Organization['billing']['status'], { label: string; tone: Tone }> = {
   ninguna: { label: 'Sin pago', tone: 'neutral' },
@@ -232,7 +226,7 @@ export function BillingPage({ info, onChange }: { info: SessionInfo; onChange: (
           <h2 className="font-semibold">Compara los planes</h2>
           <span className="text-xs text-ink-subtle">Precios mensuales en pesos colombianos</span>
         </div>
-        <div className="overflow-x-auto p-4 pt-3">
+        <div className="relative overflow-x-auto p-4 pt-3">
           <table className="w-full min-w-[40rem] text-sm">
             <caption className="sr-only">Comparativa de planes</caption>
             <thead>
