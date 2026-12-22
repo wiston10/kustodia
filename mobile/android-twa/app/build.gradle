@@ -1,0 +1,57 @@
+plugins {
+    id 'com.android.application'
+}
+
+// Dominio que abre la app. Si cambia, hay que publicar también /.well-known/assetlinks.json en el nuevo.
+def webHost = 'kustodia.dunamis.host'
+
+// Llave de firma: vive fuera de git, en mobile/firma/. Sin ella solo se puede compilar la versión de prueba.
+def signingFile = rootProject.file('../firma/firma.properties')
+def signing = new Properties()
+if (signingFile.exists()) signingFile.withInputStream { signing.load(it) }
+
+android {
+    namespace = 'co.kustodia.app'
+    compileSdk = 36
+
+    defaultConfig {
+        applicationId = 'co.kustodia.app'
+        minSdk = 24
+        targetSdk = 36
+        versionCode = 1
+        versionName = '1.0.0'
+        resValue 'string', 'web_url', "https://${webHost}/"
+        resValue 'string', 'scan_url', "https://${webHost}/?escanear"
+        resValue 'string', 'asset_statements', "[{\\\"relation\\\": [\\\"delegate_permission/common.handle_all_urls\\\"], \\\"target\\\": {\\\"namespace\\\": \\\"web\\\", \\\"site\\\": \\\"https://${webHost}\\\"}}]"
+        manifestPlaceholders = [webHost: webHost]
+    }
+
+    signingConfigs {
+        if (signingFile.exists()) {
+            release {
+                storeFile = rootProject.file("../firma/${signing['storeFile']}")
+                storePassword = signing['storePassword']
+                keyAlias = signing['keyAlias']
+                keyPassword = signing['keyPassword']
+            }
+        }
+    }
+
+    buildTypes {
+        release {
+            minifyEnabled = true
+            shrinkResources = true
+            proguardFiles getDefaultProguardFile('proguard-android-optimize.txt')
+            if (signingFile.exists()) signingConfig = signingConfigs.release
+        }
+    }
+
+    compileOptions {
+        sourceCompatibility = JavaVersion.VERSION_17
+        targetCompatibility = JavaVersion.VERSION_17
+    }
+}
+
+dependencies {
+    implementation 'com.google.androidbrowserhelper:androidbrowserhelper:2.8.0'
+}

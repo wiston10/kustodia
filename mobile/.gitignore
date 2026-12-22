@@ -1,1 +1,3 @@
 node_modules/
+# Llave de firma de Android: si se pierde o se filtra no hay forma de actualizar la app. Nunca a git.
+firma/

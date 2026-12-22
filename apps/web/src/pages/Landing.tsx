@@ -433,8 +433,16 @@ function PlanContents({ plan, assetLimit, featured }: { plan: Plan; assetLimit: 
   );
 }
 
+/** APK firmado que se publica con la web (mobile/android-twa). */
+const APK_URL = '/descargas/kustodia.apk';
+
+/** Botón de tienda. Mientras la app no esté en la tienda, Android baja el APK y iPhone lleva a los pasos de instalación. */
 function StoreButton({ href, store }: { href: string | null | undefined; store: 'ios' | 'android' }) {
-  const label = store === 'ios' ? { small: 'Descárgala en', big: 'App Store' } : { small: 'Disponible en', big: 'Google Play' };
+  const target = href ?? (store === 'ios' ? '#instalar-iphone' : APK_URL);
+  const label =
+    store === 'ios'
+      ? href ? { small: 'Descárgala en', big: 'App Store' } : { small: 'Instálala en tu', big: 'iPhone' }
+      : href ? { small: 'Disponible en', big: 'Google Play' } : { small: 'Descargar para', big: 'Android (APK)' };
   const icon =
     store === 'ios' ? (
       <svg viewBox="0 0 24 24" className="h-7 w-7" fill="currentColor" aria-hidden>
@@ -452,16 +460,14 @@ function StoreButton({ href, store }: { href: string | null | undefined; store: 
     <>
       {icon}
       <span className="text-left leading-tight">
-        <span className="block text-[11px] opacity-80">{href ? label.small : 'Muy pronto en'}</span>
+        <span className="block text-[11px] opacity-80">{label.small}</span>
         <span className="block text-lg font-semibold">{label.big}</span>
       </span>
     </>
   );
   const cls = 'inline-flex min-w-48 items-center gap-3 rounded-2xl border border-white/20 bg-black px-5 py-3 text-white';
-  return href ? (
-    <a href={href} target="_blank" rel="noreferrer" className={`${cls} transition hover:-translate-y-0.5 hover:border-white/40`}>{body}</a>
-  ) : (
-    <span className={`${cls} cursor-not-allowed opacity-60`} aria-disabled="true">{body}</span>
+  return (
+    <a href={target} {...(href ? { target: '_blank', rel: 'noreferrer' } : {})} className={`${cls} transition hover:-translate-y-0.5 hover:border-white/40`}>{body}</a>
   );
 }
 
@@ -480,9 +486,28 @@ function Download({ apps }: { apps: PublicPlans['apps'] }) {
             <StoreButton href={apps?.ios} store="ios" />
             <StoreButton href={apps?.android} store="android" />
           </div>
-          <p className="mt-6 text-sm text-slate-400">
-            ¿No quieres instalar nada? Abre Kustodia en el navegador del celular y elige <strong className="text-slate-200">Agregar a inicio</strong>.
-          </p>
+          <div className="mt-8 grid gap-4 text-left text-sm text-slate-300 sm:grid-cols-2">
+            {!apps?.ios && (
+              <div id="instalar-iphone" className="scroll-mt-24 rounded-2xl border border-white/10 bg-white/5 p-5">
+                <h3 className="font-semibold text-white">En iPhone y iPad</h3>
+                <ol className="mt-2 list-decimal space-y-1 pl-5">
+                  <li>Abre esta página en <strong className="text-white">Safari</strong>.</li>
+                  <li>Toca <strong className="text-white">Compartir</strong>, el cuadro con la flecha hacia arriba.</li>
+                  <li>Elige <strong className="text-white">Agregar a inicio</strong> y confirma.</li>
+                </ol>
+              </div>
+            )}
+            {!apps?.android && (
+              <div className="rounded-2xl border border-white/10 bg-white/5 p-5">
+                <h3 className="font-semibold text-white">En Android</h3>
+                <ol className="mt-2 list-decimal space-y-1 pl-5">
+                  <li>Descarga el APK y ábrelo.</li>
+                  <li>Si el teléfono lo pide, permite instalar apps desde tu navegador.</li>
+                  <li>Toca <strong className="text-white">Instalar</strong> y abre Kustodia.</li>
+                </ol>
+              </div>
+            )}
+          </div>
         </div>
         <div className="relative mt-12 grid gap-4 text-sm sm:grid-cols-3">
           {[

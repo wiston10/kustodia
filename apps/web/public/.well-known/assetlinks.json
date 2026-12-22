@@ -1,0 +1,10 @@
+[
+  {
+    "relation": ["delegate_permission/common.handle_all_urls"],
+    "target": {
+      "namespace": "android_app",
+      "package_name": "co.kustodia.app",
+      "sha256_cert_fingerprints": ["E3:C9:01:DE:C0:95:1C:B1:32:1B:DA:E1:B3:F6:90:3D:03:FE:BD:38:A3:F3:EC:39:D7:3C:C6:D5:FD:0F:C1:95"]
+    }
+  }
+]
