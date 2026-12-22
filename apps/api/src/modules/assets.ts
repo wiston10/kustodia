@@ -1,12 +1,12 @@
 import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
 import { assetLifecycle, normalizeCode, WARRANTY_NOTICE_DAYS, RETIRE_LABEL, suggestAssetCode } from '@kustodia/shared';
-import type { Db } from '../db/db';
+import type { Db, Queryable } from '../db/db';
 import type { Clock } from '../lib/clock';
 import { isUniqueViolation } from '../db/db';
 import { AppError } from '../lib/errors';
 import { ROLES } from '../plugins/auth';
-import { ctxOf, idParam, optText, paging } from './context';
+import { ctxOf, idParam, optText, paging, type Ctx } from './context';
 import { addEvent } from './events';
 import { PHOTO } from './loans';
 import { resolveSite } from './sites';
@@ -15,6 +15,28 @@ import { LOAN_SELECT, toAsset, toLoan, toMaintenance, toReservation } from './ma
 
 const CONDITION = z.enum(['bueno', 'regular', 'danado']);
 const STATUS = z.enum(['disponible', 'prestado', 'mantenimiento', 'traslado', 'baja']);
+
+/** Manda a mantenimiento un activo disponible. Lo usan la ficha del activo y las incidencias. */
+export async function openMaintenance(
+  c: Queryable,
+  ctx: Ctx,
+  at: Date,
+  m: { assetId: string; reason: string; kind?: 'correctivo' | 'preventivo'; provider?: string | null; photos?: string[]; loanId?: string | null }
+) {
+  const a = (await c.query('SELECT * FROM assets WHERE id = $1 AND org_id = $2 FOR UPDATE', [m.assetId, ctx.orgId])).rows[0];
+  if (!a) throw new AppError('NOT_FOUND', 'Activo no encontrado.');
+  if (a.status !== 'disponible') throw new AppError('NOT_AVAILABLE', `El activo está ${a.status}; debe estar disponible.`);
+  const kind = m.kind ?? 'correctivo';
+  const rec = (
+    await c.query(
+      'INSERT INTO maintenance (org_id, asset_id, reason, opened_by, kind, provider, photos, opened_at, loan_id) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9) RETURNING *',
+      [ctx.orgId, m.assetId, m.reason, ctx.userId, kind, m.provider ?? null, m.photos ?? [], at, m.loanId ?? null]
+    )
+  ).rows[0];
+  await c.query(`UPDATE assets SET status = 'mantenimiento', updated_at = now(3) WHERE id = $1`, [m.assetId]);
+  await addEvent(c, { orgId: ctx.orgId, assetId: m.assetId, type: 'MANTENIMIENTO_INICIO', actorId: ctx.userId, at, data: { motivo: m.reason, tipo: kind } });
+  return rec;
+}
 
 const num = (v: unknown) => (v === null || v === undefined ? null : Number(v));
 const isoDate = z.string().regex(/^\d{4}-\d{2}-\d{2}$/, 'Usa el formato AAAA-MM-DD').refine((d) => !Number.isNaN(Date.parse(`${d}T00:00:00Z`)), 'Fecha inválida');
@@ -271,20 +293,7 @@ export async function assetRoutes(app: FastifyInstance, { db, clock }: { db: Db;
       })
       .parse(req.body);
     const ctx = ctxOf(req);
-    const rec = await db.tx(async (c) => {
-      const a = (await c.query('SELECT * FROM assets WHERE id = $1 AND org_id = $2 FOR UPDATE', [id, ctx.orgId])).rows[0];
-      if (!a) throw new AppError('NOT_FOUND', 'Activo no encontrado.');
-      if (a.status !== 'disponible') throw new AppError('NOT_AVAILABLE', `El activo está ${a.status}; debe estar disponible.`);
-      const m = (
-        await c.query(
-          'INSERT INTO maintenance (org_id, asset_id, reason, opened_by, kind, provider, photos, opened_at) VALUES ($1,$2,$3,$4,$5,$6,$7,$8) RETURNING *',
-          [ctx.orgId, id, body.reason, ctx.userId, body.kind, body.provider, body.photos, clock.now()]
-        )
-      ).rows[0];
-      await c.query(`UPDATE assets SET status = 'mantenimiento', updated_at = now(3) WHERE id = $1`, [id]);
-      await addEvent(c, { orgId: ctx.orgId, assetId: id, type: 'MANTENIMIENTO_INICIO', actorId: ctx.userId, at: clock.now(), data: { motivo: body.reason, tipo: body.kind } });
-      return m;
-    });
+    const rec = await db.tx((c) => openMaintenance(c, ctx, clock.now(), { assetId: id, ...body }));
     reply.code(201);
     return toMaintenance(rec);
   });

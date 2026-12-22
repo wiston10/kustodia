@@ -1,9 +1,10 @@
 import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
-import { WARRANTY_NOTICE_DAYS, type Feature, type OperationsBoard, type OperationsItem, type OperationsQueue, type UserRole } from '@kustodia/shared';
+import { incidentCode, INCIDENT_SEVERITY_LABEL, stepLabel, WARRANTY_NOTICE_DAYS, type ApprovalStep, type Feature, type IncidentSeverity, type OperationsBoard, type OperationsItem, type OperationsQueue, type UserRole } from '@kustodia/shared';
 import type { Db } from '../db/db';
 import type { Clock } from '../lib/clock';
 import { ROLES } from '../plugins/auth';
+import { buildApproval, requestSteps } from './approvals';
 import { getOrganizationEntitlements } from './entitlements';
 
 const DAY_MS = 86_400_000;
@@ -22,9 +23,12 @@ interface Source {
   /** SQL con $1 = org, $2 = sede (o NULL), y los parámetros extra desde $3. Devuelve `total` en cada fila. */
   sql: string;
   params: (now: Date) => unknown[];
-  item: (r: any, now: Date) => OperationsItem;
+  item: (r: any, now: Date, user: { id: string; role: UserRole }) => OperationsItem;
   severity: (items: OperationsItem[], rows: any[], now: Date) => OperationsQueue['severity'];
 }
+
+/** A quién espera un nivel: los roles en minúscula, los nombres tal cual. */
+const waitingFor = (s: ApprovalStep) => ('userId' in s ? stepLabel(s) : stepLabel(s).toLowerCase());
 
 const ageDays = (at: string | null, now: Date) => (at ? (now.getTime() - new Date(at).getTime()) / DAY_MS : 0);
 // Total en la misma consulta (ventana), para no repetir los filtros
@@ -58,23 +62,33 @@ const SOURCES: Source[] = [
     kind: 'solicitudes_pendientes',
     roles: 'operate',
     feature: 'solicitudes',
-    sql: `SELECT q.id, q.kind, q.source, q.created_at, a.id asset_id, a.code asset_code, a.name asset_name, b.id borrower_id, b.code borrower_code, b.full_name, ${TOTAL}
+    sql: `SELECT q.id, q.kind, q.source, q.created_at, q.status, q.approval_steps, q.approval_level, q.level_since, q.escalate_after_hours, q.escalated_at,
+                 a.id asset_id, a.code asset_code, a.name asset_name, b.id borrower_id, b.code borrower_code, b.full_name, ${TOTAL}
             FROM requests q JOIN assets a ON a.id = q.asset_id JOIN borrowers b ON b.id = q.borrower_id
            WHERE q.org_id = $1 AND q.status = 'pendiente' AND ${ASSET_SITE}
            ORDER BY q.created_at LIMIT ${LIMIT}`,
     params: () => [],
-    item: (r) => ({
+    item: (r, now, user) => {
+      // Con niveles: en cuál va, a quién espera y si quien mira puede responderlo
+      const a = buildApproval(r, [], user, now);
+      const steps = requestSteps(r);
+      return {
       id: r.id,
       title: `${REQUEST_KIND[r.kind] ?? r.kind}: ${r.asset_name}`,
-      subtitle: `${r.full_name} · por ${r.source}`,
+      subtitle: a && steps
+        ? `${r.full_name} · nivel ${a.level} de ${a.levels}, espera a ${waitingFor(steps[a.level - 1])}${a.escalated ? ' · escalada' : ''}`
+        : `${r.full_name} · por ${r.source}`,
       at: iso(r.created_at),
-      late: false,
+      late: Boolean(a?.escalated),
+      canDecide: a ? a.canDecide : allowed(user.role, 'manage'),
       assetId: r.asset_id,
       assetCode: r.asset_code,
       borrowerId: r.borrower_id,
       borrowerCode: r.borrower_code,
-    }),
-    severity: () => 'media',
+      };
+    },
+    // Una escalada es urgente
+    severity: (items) => (items.some((i) => i.late) ? 'alta' : 'media'),
   },
   {
     kind: 'reservas_proximas',
@@ -136,6 +150,28 @@ const SOURCES: Source[] = [
       assetCode: r.asset_code,
     }),
     severity: (items) => (items.some((i) => i.late) ? 'media' : 'baja'),
+  },
+  {
+    kind: 'incidencias_abiertas',
+    roles: 'operate',
+    feature: 'incidencias',
+    sql: `SELECT i.id, i.number, i.title, i.severity, i.due_at, a.id asset_id, a.code asset_code, u.name assigned_name, ${TOTAL}
+            FROM incidents i JOIN assets a ON a.id = i.asset_id LEFT JOIN users u ON u.id = i.assigned_to
+           WHERE i.org_id = $1 AND i.status IN ('abierta','en_curso') AND ${ASSET_SITE}
+           ORDER BY i.due_at < $3 DESC, FIELD(i.severity, 'alta', 'media', 'baja'), i.due_at LIMIT ${LIMIT}`,
+    params: (now) => [now],
+    item: (r, now) => ({
+      id: r.id,
+      title: `${incidentCode(Number(r.number))} · ${r.title}`,
+      subtitle: `Gravedad ${INCIDENT_SEVERITY_LABEL[r.severity as IncidentSeverity].toLowerCase()} · ${r.assigned_name ? `a cargo de ${r.assigned_name}` : 'sin responsable'}`,
+      at: iso(r.due_at),
+      late: new Date(r.due_at).getTime() < now.getTime(),
+      assetId: r.asset_id,
+      assetCode: r.asset_code,
+      incidentId: r.id,
+    }),
+    // Una vencida o de gravedad alta es urgente
+    severity: (items, rows) => (items.some((i) => i.late) || rows.some((r) => r.severity === 'alta') ? 'alta' : rows.some((r) => r.severity === 'media') ? 'media' : 'baja'),
   },
   {
     kind: 'garantias_por_vencer',
@@ -204,13 +240,14 @@ const allowed = (role: UserRole, need: Source['roles']) =>
  * Lo que alguien tiene que atender ahora, en colas, de lo más urgente a lo menos. Solo muestra colas que el rol
  * puede resolver y que el plan incluye. No tiene reglas propias: lee las mismas tablas que cada sección.
  */
-export async function operationsBoard(db: Db, orgId: string, role: UserRole, now: Date, siteId: string | null): Promise<OperationsBoard> {
+export async function operationsBoard(db: Db, orgId: string, user: { id: string; role: UserRole }, now: Date, siteId: string | null): Promise<OperationsBoard> {
+  const role = user.role;
   const { entitlements } = await getOrganizationEntitlements(db.pool, orgId, now);
   const sources = SOURCES.filter((s) => allowed(role, s.roles) && (!s.feature || entitlements.enabledFeatures.includes(s.feature)));
   const queues = await Promise.all(
     sources.map(async (s): Promise<OperationsQueue> => {
       const { rows } = await db.pool.query(s.sql, [orgId, siteId, ...s.params(now)]);
-      const items = rows.map((r) => s.item(r, now));
+      const items = rows.map((r) => s.item(r, now, user));
       return { kind: s.kind, count: Number(rows[0]?.total ?? 0), severity: s.severity(items, rows, now), items };
     })
   );
@@ -223,6 +260,6 @@ export async function operationsBoard(db: Db, orgId: string, role: UserRole, now
 export async function operationsRoutes(app: FastifyInstance, { db, clock }: { db: Db; clock: Clock }) {
   app.get('/operations', { preHandler: app.requireAuth(ROLES.read) }, async (req) => {
     const { siteId } = z.object({ siteId: z.string().uuid().optional() }).parse(req.query);
-    return operationsBoard(db, req.user.orgId, req.user.role, clock.now(), siteId ?? null);
+    return operationsBoard(db, req.user.orgId, { id: req.user.sub, role: req.user.role }, clock.now(), siteId ?? null);
   });
 }

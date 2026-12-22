@@ -32,8 +32,42 @@ export const WEBHOOK_EVENTS = {
   'traslado.recibido': 'Llegó a una sede',
   'activo.fuera_de_zona': 'Un activo salió de las zonas permitidas',
   'activo.en_zona': 'Un activo volvió a una zona permitida',
+  'incidencia.abierta': 'Se abrió una incidencia (daño, pérdida, robo o falla)',
+  'incidencia.cerrada': 'Se cerró una incidencia',
+  'incidencia.asignada': 'Alguien quedó a cargo de una incidencia',
+  'solicitud.creada': 'Alguien pidió un activo o una renovación',
+  'solicitud.nivel_aprobado': 'Se aprobó un nivel de una solicitud con varios niveles',
+  'solicitud.aprobada': 'Se aprobó una solicitud',
+  'solicitud.rechazada': 'Se rechazó una solicitud',
+  'reserva.cancelada': 'Se canceló una reserva',
+  'persona.sancionada': 'Una persona recibió una sanción (bloqueo por devolver tarde o decisión del equipo)',
 } as const;
 export type WebhookEvent = keyof typeof WEBHOOK_EVENTS;
+
+/** Versión de la forma de los datos de cada evento. Sube si un evento cambia de forma; los anteriores no cambian. */
+export const EVENT_VERSION = 1;
+
+/** Entidad principal de cada evento: lo que va en `entidad` y `entidadId`. */
+export type EventEntity = 'activo' | 'prestamo' | 'solicitud' | 'reserva' | 'persona' | 'incidencia';
+export const eventEntity = (e: WebhookEvent): EventEntity => {
+  const p = e.split('.')[0];
+  return (p === 'mantenimiento' || p === 'traslado' ? 'activo' : p) as EventEntity;
+};
+
+/** Un evento de dominio, como lo entrega `GET /events` y el webhook. */
+export interface DomainEvent {
+  id: string;
+  type: WebhookEvent;
+  version: number;
+  entity: EventEntity;
+  entityId: string;
+  assetId: string | null;
+  borrowerId: string | null;
+  loanId: string | null;
+  actorName: string | null;
+  payload: Record<string, unknown>;
+  occurredAt: string;
+}
 
 export const EVENT_NAME: Record<AssetEventType, WebhookEvent> = {
   PRESTADO: 'prestamo.creado',
@@ -49,6 +83,8 @@ export const EVENT_NAME: Record<AssetEventType, WebhookEvent> = {
   TRASLADO_LLEGADA: 'traslado.recibido',
   SALIO_DE_ZONA: 'activo.fuera_de_zona',
   VOLVIO_A_ZONA: 'activo.en_zona',
+  INCIDENCIA_ABIERTA: 'incidencia.abierta',
+  INCIDENCIA_CERRADA: 'incidencia.cerrada',
 };
 
 export interface WebhookEndpoint {

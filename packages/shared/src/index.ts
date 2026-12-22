@@ -17,3 +17,8 @@ export * from './lockers';
 export * from './branding';
 export * from './privacy';
 export * from './lifecycle';
+export * from './incidents';
+export * from './approvals';
+export * from './kpis';
+export * from './anomalies';
+export * from './commercial';

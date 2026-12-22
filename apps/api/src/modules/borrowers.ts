@@ -7,6 +7,7 @@ import { isUniqueViolation } from '../db/db';
 import { AppError } from '../lib/errors';
 import { ROLES } from '../plugins/auth';
 import { ctxOf, idParam, optText, paging } from './context';
+import { emitEvent } from './domainEvents';
 import { rowError, runImport } from './imports';
 import { LOAN_SELECT, toBorrower, toLoan, toSanction } from './mappers';
 
@@ -188,6 +189,10 @@ export async function borrowerRoutes(app: FastifyInstance, { db, clock }: { db: 
       `INSERT INTO sanctions (org_id, borrower_id, kind, reason, ends_at, created_by) VALUES ($1,$2,$3,$4,$5,$6) RETURNING *`,
       [ctx.orgId, body.borrowerId, body.kind, body.reason, endsAt, ctx.userId]
     );
+    await emitEvent(db.pool, {
+      orgId: ctx.orgId, type: 'persona.sancionada', entityId: body.borrowerId, borrowerId: body.borrowerId, actorId: ctx.userId, at: clock?.now() ?? new Date(),
+      data: { tipo: body.kind, motivo: body.reason, hasta: endsAt ? endsAt.toISOString() : null },
+    });
     reply.code(201);
     return toSanction(rows[0]);
   });

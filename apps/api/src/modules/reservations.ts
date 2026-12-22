@@ -6,6 +6,7 @@ import type { Clock } from '../lib/clock';
 import { AppError } from '../lib/errors';
 import { ROLES } from '../plugins/auth';
 import { ctxOf, idParam, type Ctx } from './context';
+import { emitEvent } from './domainEvents';
 import { addEvent } from './events';
 import { LOAN_SELECT, toLoan, toReservation } from './mappers';
 
@@ -49,6 +50,7 @@ export async function createReservation(c: Client, ctx: Ctx, clock: Clock, body:
     at: clock.now(),
     borrowerId: borrower.id,
     data: { desde: startsAt.toISOString(), hasta: endsAt.toISOString() },
+    entityId: r.id,
   });
   return { ...r, asset_name: asset.name, asset_code: asset.code, borrower_name: borrower.full_name, borrower_code: borrower.code };
 }
@@ -120,6 +122,11 @@ export async function reservationRoutes(app: FastifyInstance, { db, clock }: { d
       [id, req.user.orgId]
     );
     if (!rows[0]) throw new AppError('NOT_FOUND', 'Reserva no encontrada o ya cerrada.');
-    return toReservation(rows[0]);
+    const r = rows[0];
+    await emitEvent(db.pool, {
+      orgId: req.user.orgId, type: 'reserva.cancelada', entityId: r.id, assetId: r.asset_id, borrowerId: r.borrower_id, actorId: req.user.sub, at: clock.now(),
+      data: { desde: new Date(r.starts_at).toISOString(), hasta: new Date(r.ends_at).toISOString() },
+    });
+    return toReservation(r);
   });
 }

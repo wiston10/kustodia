@@ -46,6 +46,22 @@ Cada cola declara qué rol la ve y qué sección del plan necesita; no tiene reg
 (recibir, entregar, aprobar, rechazar, recibir un traslado) usan los servicios de siempre, con sus permisos y reglas.
 Se actualiza cada minuto.
 
+**Incidencias** (`apps/api/src/modules/incidents.ts`, ver [incidencias.md](incidencias.md)): daños, pérdidas, robos y
+fallas como casos con gravedad, responsable, fecha límite, bitácora y cierre. Se abren solas al recibir un activo dañado
+y al aprobar un reporte de daño del portal, en la misma transacción que las origina.
+
+**Aprobaciones en varios niveles** (`apps/api/src/modules/approvals.ts`, ver [aprobaciones.md](aprobaciones.md)): reglas
+por categoría y valor que piden varios vistos buenos en orden sobre las solicitudes de siempre (`requests.ts`), con aviso
+a quien le toca y escalamiento al dueño. Cada solicitud guarda la copia de sus niveles.
+
+**Eventos de dominio** (`apps/api/src/modules/domainEvents.ts`, ver [eventos.md](eventos.md)): `emitEvent` es el único
+punto por donde sale un hecho de negocio. Escribe en `domain_events` y encola los webhooks en la misma transacción;
+`addEvent` (línea de tiempo del activo) lo llama por debajo. `GET /events` los entrega en orden con cursor.
+
+**Indicadores entre sedes** (`compareSites` en `apps/api/src/modules/reports.ts`, ver [indicadores.md](indicadores.md)):
+las definiciones viven en `packages/shared/src/kpis.ts`; la API solo cuenta por sede y `siteKpis` convierte lo contado
+en indicadores, igual para la tabla, el total y el informe descargable.
+
 ## Seguridad web
 
 - La web se sirve con la política `WEB_CSP` (`apps/api/src/lib/webSecurity.ts`). La misma está en `apps/web/nginx.conf`;

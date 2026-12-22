@@ -70,6 +70,7 @@ export function createPrivacy(db: Db, clock: Clock) {
       prestamos: await q(`SELECT ${asset}, l.checked_out_at AS entregado, l.due_at AS vence, l.returned_at AS devuelto, l.notes_out AS notas_entrega, l.notes_in AS notas_devolucion, l.damages AS danos, l.signature_out AS firma, l.person_photo AS foto FROM loans l JOIN assets a ON a.id = l.asset_id WHERE l.borrower_id = $1 ORDER BY l.checked_out_at`),
       reservas: await q(`SELECT ${asset}, r.starts_at AS desde, r.ends_at AS hasta, r.status AS estado FROM reservations r JOIN assets a ON a.id = r.asset_id WHERE r.borrower_id = $1 ORDER BY r.starts_at`),
       solicitudes: await q(`SELECT ${asset}, r.kind AS tipo, r.status AS estado, r.note AS nota, r.photos AS fotos, r.decision_note AS respuesta, r.created_at AS fecha FROM requests r JOIN assets a ON a.id = r.asset_id WHERE r.borrower_id = $1 ORDER BY r.created_at`),
+      incidencias: await q(`SELECT ${asset}, concat('INC-', i.number) AS incidencia, i.kind AS tipo, i.title AS titulo, i.description AS descripcion, i.status AS estado, i.resolution AS resolucion, i.borrower_charge AS cobro, i.opened_at AS fecha FROM incidents i JOIN assets a ON a.id = i.asset_id WHERE i.borrower_id = $1 ORDER BY i.opened_at`),
       sanciones: await q('SELECT kind AS tipo, reason AS motivo, starts_at AS desde, ends_at AS hasta, lifted_at AS levantada FROM sanctions WHERE borrower_id = $1 ORDER BY starts_at'),
       avisos: await q('SELECT channel AS medio, recipient AS destino, subject AS asunto, created_at AS fecha, status AS estado FROM notifications WHERE borrower_id = $1 ORDER BY created_at'),
       ubicaciones: await q(`SELECT ${asset}, p.lat AS latitud, p.lng AS longitud, p.source AS origen, p.at AS fecha FROM positions p JOIN loans l ON l.id = p.loan_id JOIN assets a ON a.id = p.asset_id WHERE l.borrower_id = $1 ORDER BY p.at`),
@@ -95,10 +96,15 @@ export function createPrivacy(db: Db, clock: Clock) {
     await c.query(`UPDATE requests SET note = NULL, decision_note = NULL, photos = '[]', status = CASE WHEN status IN ('pendiente','aprobada') THEN 'cancelada' ELSE status END WHERE borrower_id = $1`, [id]);
     await c.query(`UPDATE reservations SET status = CASE WHEN status = 'activa' THEN 'cancelada' ELSE status END WHERE borrower_id = $1`, [id]);
     await c.query(`UPDATE sanctions SET reason = 'Motivo retirado' WHERE borrower_id = $1`, [id]);
+    // Las incidencias siguen en el historial del activo, sin lo que se escribió sobre la persona
+    await c.query(`UPDATE incident_notes n JOIN incidents i ON i.id = n.incident_id SET n.body = 'Nota retirada' WHERE i.borrower_id = $1 AND n.kind = 'nota'`, [id]);
+    await c.query(`UPDATE incidents SET title = 'Incidencia (datos de la persona retirados)', description = NULL, photos = '[]' WHERE borrower_id = $1`, [id]);
     await c.query('UPDATE consents SET guardian_name = NULL, revoked_at = coalesce(revoked_at, $2) WHERE borrower_id = $1', [id, now]);
     await c.query('UPDATE privacy_requests SET detail = NULL WHERE borrower_id = $1', [id]);
     await c.query('DELETE FROM portal_access WHERE borrower_id = $1', [id]);
     await c.query('DELETE FROM notifications WHERE borrower_id = $1', [id]);
+    // Los eventos de la persona quedan, sin su detalle (motivos, notas, fechas que la identifiquen)
+    await c.query(`UPDATE domain_events SET payload = '{}' WHERE org_id = $1 AND borrower_id = $2`, [orgId, id]);
     await c.query(`DELETE d FROM webhook_deliveries d JOIN webhook_endpoints w ON w.id = d.endpoint_id WHERE w.org_id = $1 AND JSON_VALUE(d.payload, '$.datos.persona.id') = $2`, [orgId, id]);
     // El registro de auditoría solo deja cambiar sus datos a esta conexión y mientras dure esto
     await c.query(`SET @kustodia_anonimizar = 'si'`);

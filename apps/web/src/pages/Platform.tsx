@@ -1,6 +1,8 @@
 import { Fragment, useCallback, useEffect, useState } from 'react';
 import { LogOut } from 'lucide-react';
-import { BILLING_ACTION_LABEL, FEATURE_LABEL, OVERRIDE_LABEL, type BillingChange, type EntitlementOverride, type Feature, type OverrideKind } from '@kustodia/shared';
+import {
+  BILLING_ACTION_LABEL, FEATURE_LABEL, NEAR_LIMIT, OVERRIDE_LABEL, PLAN_LABEL, RENEWAL_DAYS, TRIAL_ENDING_DAYS,
+  type BillingChange, type CommercialOrg, type CommercialSummary, type EntitlementOverride, type Feature, type OverrideKind } from '@kustodia/shared';
 import { Alert, Button, Card, Field, inputCls, confirmDialog, promptDialog } from '../ui';
 import { API_BASE } from '../lib/api';
 import { DynamicCodeField, useDynamicCode } from '../lib/security';
@@ -84,6 +86,7 @@ export function PlatformApp() {
           </Button>
         </div>
       </div>
+      <Commercial refresh={changes} />
       <Organizations onUnauthorized={logout} onChanged={() => setChanges((n) => n + 1)} />
       <BillingChanges refresh={changes} />
     </div>
@@ -476,5 +479,74 @@ function BillingChanges({ refresh }: { refresh: number }) {
       )}
       {data && data.total > data.items.length && <p className="text-xs text-slate-500">Mostrando los {data.items.length} más recientes de {data.total}.</p>}
     </Card>
+  );
+}
+
+const cop = (n: number) => `$ ${Math.round(n).toLocaleString('es-CO')}`;
+const shortDate = (iso: string | null) => (iso ? new Date(iso).toLocaleDateString('es-CO', { day: 'numeric', month: 'short' }) : '—');
+
+/** Cómo va el negocio: ingreso recurrente, por plan y a quién conviene llamar. */
+function Commercial({ refresh }: { refresh: number }) {
+  const [data, setData] = useState<CommercialSummary | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  useEffect(() => {
+    call<CommercialSummary>('/commercial').then(setData, (e) => setError(e.message));
+  }, [refresh]);
+  if (error) return <Alert>{error}</Alert>;
+  if (!data) return <p className="mb-4 text-xs text-slate-500">Cargando resumen comercial…</p>;
+  const c = data.counts;
+  const tiles: Array<[string, string, string]> = [
+    ['Ingreso mensual recurrente', cop(data.mrrCop), `${c.paying} organizaciones pagando`],
+    ['Cobrado en 30 días', cop(data.revenue.last30Cop), `${data.revenue.payments30} pagos · 30 días antes: ${cop(data.revenue.previous30Cop)}`],
+    ['En prueba', String(c.trials), `${data.trialsEnding.length} terminan en ${TRIAL_ENDING_DAYS} días`],
+    ['Organizaciones', String(c.organizations), `${c.new30} nuevas en 30 días · ${c.free} gratis · ${c.suspended} suspendidas`],
+  ];
+  const list = (title: string, hint: string, items: CommercialOrg[], extra: (o: CommercialOrg) => string) => (
+    <Card className="space-y-2 text-sm">
+      <h3 className="font-semibold">{title}</h3>
+      <p className="text-xs text-slate-500">{hint}</p>
+      {items.length === 0 ? <p className="text-xs text-slate-500">Ninguna.</p> : (
+        <ul className="divide-y divide-slate-100">
+          {items.slice(0, 8).map((o) => (
+            <li key={o.id} className="py-1.5">
+              <div className="font-medium">{o.name} <span className="text-xs font-normal text-slate-500">· {PLAN_LABEL[o.plan]}</span></div>
+              <div className="text-xs break-all text-slate-600">{extra(o)}{o.ownerEmail ? ` · ${o.ownerEmail}` : ''}</div>
+            </li>
+          ))}
+          {items.length > 8 && <li className="py-1.5 text-xs text-slate-500">y {items.length - 8} más</li>}
+        </ul>
+      )}
+    </Card>
+  );
+  return (
+    <section className="mb-6 space-y-4" aria-label="Resumen comercial">
+      <div className="grid grid-cols-2 gap-3 md:grid-cols-4">
+        {tiles.map(([label, value, note]) => (
+          <Card key={label}>
+            <div className="text-xs text-slate-500">{label}</div>
+            <div className="mt-1 text-xl font-bold">{value}</div>
+            <div className="text-xs text-slate-500">{note}</div>
+          </Card>
+        ))}
+      </div>
+      <Card className="overflow-x-auto p-0">
+        <table className="min-w-full text-sm">
+          <thead className="bg-slate-50 text-xs text-slate-600">
+            <tr><th scope="col" className="px-3 py-2 text-left">Plan</th><th scope="col" className="px-3 py-2 text-right">Organizaciones</th><th scope="col" className="px-3 py-2 text-right">Pagando</th><th scope="col" className="px-3 py-2 text-right">Ingreso mensual</th></tr>
+          </thead>
+          <tbody className="divide-y divide-slate-100">
+            {data.byPlan.map((p) => (
+              <tr key={p.plan}><th scope="row" className="px-3 py-2 text-left font-medium">{PLAN_LABEL[p.plan]}</th><td className="px-3 py-2 text-right">{p.organizations}</td><td className="px-3 py-2 text-right">{p.paying}</td><td className="px-3 py-2 text-right">{p.plan === 'gratis' ? '—' : cop(p.mrrCop)}</td></tr>
+            ))}
+          </tbody>
+        </table>
+      </Card>
+      <div className="grid gap-4 md:grid-cols-3">
+        {list('Pruebas por terminar', `Terminan en ${TRIAL_ENDING_DAYS} días o menos: buen momento para acompañarlas.`, data.trialsEnding, (o) => `termina el ${shortDate(o.planUntil)}`)}
+        {list('Renovaciones próximas', `Planes pagos que vencen en ${RENEWAL_DAYS} días o menos.`, data.renewals, (o) => `vence el ${shortDate(o.planUntil)}`)}
+        {list('Cerca del límite', `Usan el ${Math.round(NEAR_LIMIT * 100)} % o más de sus activos: candidatas a subir de plan.`, data.nearLimit, (o) => `${o.assets} de ${o.assetLimit} activos`)}
+      </div>
+      <p className="text-xs text-slate-500">El ingreso mensual se estima con el precio vigente de cada plan. Lo cobrado suma pagos aprobados por las pasarelas (no los simulados).</p>
+    </section>
   );
 }

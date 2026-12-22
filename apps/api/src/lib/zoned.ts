@@ -64,3 +64,6 @@ export function percentile(values: number[], q: number): number {
   const lo = Math.floor(pos);
   return v[lo]! + (v[Math.min(lo + 1, v.length - 1)]! - v[lo]!) * (pos - lo);
 }
+
+/** Hora local (0 a 23). */
+export const localHour = (d: Date, timeZone: string) => parts(d, timeZone).h;

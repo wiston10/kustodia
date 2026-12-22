@@ -1,6 +1,9 @@
 import type { Db } from '../db/db';
 import type { Clock } from './clock';
+import { SITE_KPIS } from '@kustodia/shared';
+import { detectAnomalies } from '../modules/anomalies';
 import type { InsightService } from '../modules/insights';
+import { compareSites } from '../modules/reports';
 
 // El cotejamiento utf8mb4_unicode_ci ya compara sin mayúsculas ni tildes
 const plain = (sql: string) => `(${sql})`;
@@ -82,6 +85,34 @@ export function createAssistantData(db: Db, clock: Clock, insights: InsightServi
       async compras() {
         const r = await insights.purchases(orgId);
         return { dias_analizados: r.days, categorias: r.items.slice(0, 20) };
+      },
+      /** Lo fuera de lo normal según reglas fijas (ANOMALY_RULES). */
+      async anomalias() {
+        return { anomalias: (await detectAnomalies(db, clock, orgId)).map((a) => ({ gravedad: a.severity, que: a.title, detalle: a.detail })) };
+      },
+      async incidencias() {
+        const { rows } = await db.pool.query(
+          `SELECT i.number, i.kind, i.severity, i.status, i.title, i.due_at, a.name, a.code, u.name AS assignee, count(*) OVER () AS total
+             FROM incidents i JOIN assets a ON a.id = i.asset_id LEFT JOIN users u ON u.id = i.assigned_to
+            WHERE i.org_id = $1 AND i.status IN ('abierta','en_curso') ORDER BY i.due_at LIMIT 20`,
+          [orgId]
+        );
+        return {
+          total: rows[0]?.total ?? 0,
+          incidencias: rows.map((r) => ({
+            numero: `INC-${r.number}`, tipo: r.kind, gravedad: r.severity, estado: r.status, titulo: r.title, activo: r.name, codigo: r.code,
+            a_cargo: r.assignee, fecha_limite: when(r.due_at), atrasada: r.due_at < clock.now(),
+          })),
+        };
+      },
+      /** Indicadores por sede de los últimos `dias` días, con la definición de cada uno. */
+      async sedes(dias: number) {
+        const c = await compareSites(db, clock, orgId, dias);
+        return {
+          dias,
+          definiciones: SITE_KPIS.map((k) => ({ indicador: k.key, nombre: k.label, unidad: k.unit, que_mide: k.definition })),
+          sedes: [...c.sites, c.total].map((s) => ({ sede: s.name, ...s.values })),
+        };
       },
     };
   };

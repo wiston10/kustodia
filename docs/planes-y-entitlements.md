@@ -18,7 +18,7 @@ personas, lector de carnet, panel, calendario y avisos por correo.
 | Activos | 50 | 500 | 5.000 | 100.000 |
 | Usuarios | 2 | 10 | 50 | sin límite |
 | Sedes | 1 | 3 | sin límite | sin límite |
-| Abre | lo esencial | reservas, renovaciones, solicitudes, mantenimiento, importar desde Excel, informes con exportación, Habeas Data, varias sedes y traslados, avisos por WhatsApp | autoservicio (kiosco y portal), inteligencia, asistente con IA, ubicación GPS, API y webhooks, fotos y firmas obligatorias | lockers, marca blanca, exportar toda la auditoría |
+| Abre | lo esencial | reservas, renovaciones, solicitudes, mantenimiento, incidencias, importar desde Excel, informes con exportación, Habeas Data, varias sedes y traslados, avisos por WhatsApp | autoservicio (kiosco y portal), inteligencia, asistente con IA, ubicación GPS, API y webhooks, fotos y firmas obligatorias | lockers, marca blanca, exportar toda la auditoría |
 | Preguntas al asistente por día | — | — | 100 | 1.000 |
 | Soporte | comunidad | correo | correo | prioritario |
 
@@ -32,10 +32,11 @@ personas, lector de carnet, panel, calendario y avisos por correo.
   firma, foto de quien recoge → `fotos_firmas`; visto bueno → `solicitudes`), el informe `auditoria`, y el portal
   público (`/portal/org/:slug` responde que no existe sin `autoservicio`).
 - Al prestar, las reglas de una sección que el plan ya no tiene no se exigen (fotos, firma, visto bueno, autorización de
-  Habeas Data), y un activo devuelto dañado solo pasa a mantenimiento si el plan lo incluye.
+  Habeas Data), y un activo devuelto dañado solo pasa a mantenimiento si el plan lo incluye (y solo abre una incidencia
+  si incluye `incidencias`).
 - El panel solo pide atender lo que el plan incluye.
 - **Web**: `PlanProvider` (`apps/web/src/lib/plan.tsx`) lee `GET /entitlements` antes de pintar la app y guarda una copia
-  para abrir sin internet. El menú muestra un candado en Solicitudes, Ubicación, Informes y Asistente; al entrar se ve
+  para abrir sin internet. El menú muestra un candado en Solicitudes, Incidencias, Ubicación, Informes y Asistente; al entrar se ve
   qué hace la sección y el botón «Mejorar a …» (solo para quien administra; los demás ven a quién pedírselo). Dentro de
   las páginas, las piezas cerradas usan `Gate`, `LockedCard` y `LockedButton` (`apps/web/src/ui/Locked.tsx`).
 - Los textos de cada sección (`FEATURE_LABEL`, `FEATURE_DESCRIPTION`) y lo que muestra la página principal

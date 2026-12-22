@@ -49,3 +49,11 @@ describe('centro de operaciones', () => {
     expect(routePath({ page: 'operaciones' })).toBe('/operaciones');
   });
 });
+
+describe('incidencias', () => {
+  it('lista y detalle tienen dirección', () => {
+    expect(parseRoute('/incidencias')).toEqual({ page: 'incidencias' });
+    expect(parseRoute('/incidencias/4a7c6f0e-0000-4000-8000-000000000001')).toEqual({ page: 'incidencias', id: '4a7c6f0e-0000-4000-8000-000000000001' });
+    expect(routePath({ page: 'incidencias', id: 'abc' })).toBe('/incidencias/abc');
+  });
+});

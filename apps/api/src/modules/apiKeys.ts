@@ -12,7 +12,7 @@ export const KEY_PREFIX = 'kst_';
 const hash = (key: string) => createHash('sha256').update(key).digest('hex');
 
 /** Lo único que puede tocar una llave. Equipo, pagos, reglas, llaves y webhooks quedan solo para personas. */
-const ALLOWED = /^\/api\/v1\/(assets|maintenance|borrowers|sanctions|loans|requests|reservations|calendar|categories|sites|transfers|metrics|reports|dashboard)(\/|$)/;
+const ALLOWED = /^\/api\/v1\/(assets|maintenance|incidents|borrowers|sanctions|loans|requests|reservations|calendar|categories|sites|transfers|metrics|reports|dashboard|events)(\/|$)/;
 const ROLE: Record<ApiScope, UserRole> = { lectura: 'consulta', operacion: 'operador', gestion: 'admin' };
 const RANK: UserRole[] = ['consulta', 'operador', 'admin', 'owner'];
 const PER_MINUTE = 120;

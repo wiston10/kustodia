@@ -21,13 +21,14 @@ export interface Metrics {
   losses: Array<{ id: string; code: string; name: string; kind: RetireKind; value: number | null; at: string }>;
 }
 
-export const REPORT_TYPES = ['inventario', 'prestamos', 'vencidos', 'mantenimiento', 'auditoria'] as const;
+export const REPORT_TYPES = ['inventario', 'prestamos', 'vencidos', 'mantenimiento', 'sedes', 'auditoria'] as const;
 export type ReportType = (typeof REPORT_TYPES)[number];
 export const REPORT_LABEL: Record<ReportType, string> = {
   inventario: 'Inventario',
   prestamos: 'Préstamos',
   vencidos: 'Vencidos hoy',
   mantenimiento: 'Mantenimiento',
+  sedes: 'Comparación entre sedes',
   auditoria: 'Auditoría',
 };
 

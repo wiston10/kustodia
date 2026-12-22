@@ -1,5 +1,5 @@
 import { useMemo, useState } from 'react';
-import { Archive, ArrowDownLeft, ArrowLeft, ArrowUpRight, Boxes, CalendarDays, History, MapPin, MapPinOff, Pencil, Plus, Printer, RefreshCw, Sparkles, Truck, Upload, Wrench, type LucideIcon } from 'lucide-react';
+import { Archive, ArrowDownLeft, ArrowLeft, ArrowUpRight, Boxes, CalendarDays, History, MapPin, MapPinOff, Pencil, Plus, Printer, RefreshCw, Siren, Sparkles, Truck, Upload, Wrench, type LucideIcon } from 'lucide-react';
 import { assetQrText, RETIRE_LABEL, type AssetLifecycle, type RetireKind, type WarrantyState, type Asset, type AssetCategory, type AssetEvent, type Loan, type MaintenanceRecord, type Reservation, type Site } from '@kustodia/shared';
 import type { Route } from '../App';
 import { api, qs } from '../lib/api';
@@ -8,6 +8,7 @@ import { custodySummary, duration, type CustodySpan } from '../lib/custody';
 import { routePath, type WarrantyFilter } from '../lib/router';
 import { ImportPanel } from './Import';
 import { MaintenanceSection } from './Maintenance';
+import { AssetIncidents } from './Incidents';
 import { assetOption } from './Pickers';
 import { useSites } from './Sites';
 import { Alert, Badge, Button, Card, DataTable, EmptyState, Field, inputCls, PageHeader, QrImage, Skeleton, SkeletonRows, StatusBadge, Tabs, tabPanelProps, toast, useLoad, LockedButton, Gate, type Tone } from '../ui';
@@ -247,6 +248,8 @@ const EVENT_LABEL: Record<string, string> = {
   RESERVADO: 'Reservado',
   TRASLADO_SALIDA: 'Salió a otra sede',
   TRASLADO_LLEGADA: 'Llegó a la sede',
+  INCIDENCIA_ABIERTA: 'Se abrió una incidencia',
+  INCIDENCIA_CERRADA: 'Se cerró una incidencia',
 };
 
 const EVENT_STYLE: Record<string, { icon: LucideIcon; cls: string }> = {
@@ -263,9 +266,11 @@ const EVENT_STYLE: Record<string, { icon: LucideIcon; cls: string }> = {
   RESERVADO: { icon: CalendarDays, cls: 'bg-violet-50 text-violet-800' },
   TRASLADO_SALIDA: { icon: Truck, cls: 'bg-violet-50 text-violet-800' },
   TRASLADO_LLEGADA: { icon: Truck, cls: 'bg-success-50 text-success-700' },
+  INCIDENCIA_ABIERTA: { icon: Siren, cls: 'bg-danger-50 text-danger-700' },
+  INCIDENCIA_CERRADA: { icon: Siren, cls: 'bg-success-50 text-success-700' },
 };
 
-type DetailTab = 'resumen' | 'historial' | 'mantenimiento';
+type DetailTab = 'resumen' | 'historial' | 'mantenimiento' | 'incidencias';
 
 /** Ficha 360° del activo: quién lo tiene, sus datos, su cadena de custodia y su mantenimiento. */
 function AssetDetail({ id, go, can }: { id: string; go: (r: Route) => void; can: Can }) {
@@ -397,6 +402,7 @@ function AssetDetail({ id, go, can }: { id: string; go: (r: Route) => void; can:
           { key: 'resumen', label: 'Resumen' },
           { key: 'historial', label: 'Línea de tiempo', count: h.data?.items.length },
           { key: 'mantenimiento', label: 'Mantenimiento', count: custody?.maintenanceCount },
+          { key: 'incidencias', label: 'Incidencias', count: custody?.incidentCount },
         ]}
       />
       <div {...tabPanelProps('activo', tab)} className="outline-none">
@@ -448,6 +454,11 @@ function AssetDetail({ id, go, can }: { id: string; go: (r: Route) => void; can:
         {tab === 'mantenimiento' && (
           <Gate feature="mantenimiento" manage={can.manage}>
             <MaintenanceSection asset={asset} open={openMaintenance} operate={can.operate} go={go} onChange={() => (d.reload(), h.reload())} />
+          </Gate>
+        )}
+        {tab === 'incidencias' && (
+          <Gate feature="incidencias" manage={can.manage}>
+            <AssetIncidents asset={asset} go={go} can={can} onChange={() => (d.reload(), h.reload())} />
           </Gate>
         )}
       </div>

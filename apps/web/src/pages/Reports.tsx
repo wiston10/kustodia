@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { FileSpreadsheet, FileText } from 'lucide-react';
-import { REPORT_LABEL, REPORT_TYPES, RETIRE_LABEL, type AuditEntry, type Metrics, type ReportType } from '@kustodia/shared';
+import { bestWorst, REPORT_LABEL, REPORT_TYPES, RETIRE_LABEL, type AuditEntry, type KpiUnit, type Metrics, type ReportType, type SiteComparison, type SiteKpiRow } from '@kustodia/shared';
 import type { Route } from '../App';
 import { api, apiBlob, qs } from '../lib/api';
 import { saveBlob } from '../lib/download';
@@ -18,20 +18,34 @@ const hours = (h: number | null) => (h === null ? '—' : h < 1 ? '< 1 h' : h >=
 export function ReportsPage({ go, can }: { go: Go; can: { manage: boolean; operate: boolean } }) {
   const [days, setDays] = useState(90);
   const [siteId, setSiteId] = useState('');
-  const [tab, setTab] = useState<'metricas' | 'predicciones' | 'auditoria'>('metricas');
+  const [tab, setTab] = useState<'metricas' | 'sedes' | 'predicciones' | 'auditoria'>('metricas');
   const sites = useSites();
+  const manySites = (sites.data?.items.length ?? 0) > 1;
   const m = useLoad(() => api<Metrics>(`/metrics${qs({ days, siteId })}`), [days, siteId]);
+  const tabs = ([['metricas', 'Métricas'], ['sedes', 'Entre sedes'], ['predicciones', 'Predicciones'], ['auditoria', 'Quién hizo qué']] as const).filter(
+    ([k]) => (k !== 'auditoria' || can.manage) && (k !== 'sedes' || manySites) && (k === 'metricas' || k === 'sedes' || can.operate)
+  );
+  const period = (
+    <select aria-label="Periodo" className={`${inputCls} max-w-48`} value={days} onChange={(e) => setDays(Number(e.target.value))}>
+      {PERIODS.map(([d, label]) => <option key={d} value={d}>{label}</option>)}
+    </select>
+  );
   return (
     <>
       <PageHeader title="Informes" />
-      {can.operate && (
-        <div className="mb-3 flex max-w-lg gap-1 rounded-lg bg-slate-200 p-1 text-sm font-semibold">
-          {([['metricas', 'Métricas'], ['predicciones', 'Predicciones'], ['auditoria', 'Quién hizo qué']] as const).filter(([k]) => k !== 'auditoria' || can.manage).map(([k, label]) => (
-            <button key={k} onClick={() => setTab(k)} className={`flex-1 rounded-md py-1.5 ${tab === k ? 'bg-white shadow' : 'text-slate-600'}`}>{label}</button>
+      {tabs.length > 1 && (
+        <div className="mb-3 flex max-w-2xl gap-1 rounded-lg bg-slate-200 p-1 text-sm font-semibold">
+          {tabs.map(([k, label]) => (
+            <button key={k} onClick={() => setTab(k)} aria-pressed={tab === k} className={`flex-1 rounded-md py-1.5 ${tab === k ? 'bg-white shadow' : 'text-slate-600'}`}>{label}</button>
           ))}
         </div>
       )}
-      {tab === 'auditoria' ? (
+      {tab === 'sedes' ? (
+        <Gate feature="multisede" manage={can.manage}>
+          <div className="mb-3">{period}</div>
+          <SitesCompare days={days} />
+        </Gate>
+      ) : tab === 'auditoria' ? (
         <Audit />
       ) : tab === 'predicciones' ? (
         <Gate feature="inteligencia" manage={can.manage}>
@@ -40,10 +54,8 @@ export function ReportsPage({ go, can }: { go: Go; can: { manage: boolean; opera
       ) : (
         <>
           <div className="mb-3 flex flex-wrap gap-2">
-            <select aria-label="Periodo" className={`${inputCls} max-w-48`} value={days} onChange={(e) => setDays(Number(e.target.value))}>
-              {PERIODS.map(([d, label]) => <option key={d} value={d}>{label}</option>)}
-            </select>
-            {(sites.data?.items.length ?? 0) > 1 && (
+            {period}
+            {manySites && (
               <select aria-label="Sede" className={`${inputCls} max-w-48`} value={siteId} onChange={(e) => setSiteId(e.target.value)}>
                 <option value="">Todas las sedes</option>
                 {sites.data?.items.map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}
@@ -171,6 +183,7 @@ const REPORT_HINT: Record<ReportType, string> = {
   prestamos: 'Los del periodo elegido',
   vencidos: 'Lo que debía volver y no ha vuelto',
   mantenimiento: 'Arreglos y costos del periodo',
+  sedes: 'Los indicadores de cada sede, lado a lado, con su definición',
   auditoria: 'Quién hizo qué en el periodo',
 };
 
@@ -193,7 +206,7 @@ function Downloads({ days, siteId, manage }: { days: number; siteId: string; man
     <Card className="mt-4">
       <h2 className="mb-1 font-semibold">Descargar informes</h2>
       <ul className="divide-y divide-slate-100 text-sm">
-        {REPORT_TYPES.filter((r) => manage || r !== 'auditoria').map((r) => (
+        {REPORT_TYPES.filter((r) => (manage || r !== 'auditoria') && (r !== 'sedes' || has('multisede'))).map((r) => (
           <li key={r} className="flex flex-wrap items-center justify-between gap-2 py-2">
             <div>
               <div className="font-medium">{REPORT_LABEL[r]}</div>
@@ -243,5 +256,75 @@ function Audit() {
         </div>
       )}
     </Card>
+  );
+}
+
+const fmtKpi = (unit: KpiUnit, v: number | null) =>
+  v === null ? '—' : unit === 'percent' ? `${Math.round(v * 100)} %` : unit === 'money' ? fmtCop(v) : unit === 'hours' ? hours(v) : String(v);
+
+/** Cada sede con los mismos indicadores, lado a lado. Marca la mejor y la peor donde comparar tiene sentido. */
+function SitesCompare({ days }: { days: number }) {
+  const c = useLoad(() => api<SiteComparison>(`/metrics/sites${qs({ days })}`), [days]);
+  if (c.error) return <Alert>{c.error}</Alert>;
+  if (!c.data) return <p className="text-slate-500">Cargando…</p>;
+  const { sites, total, definitions } = c.data;
+  const marks = Object.fromEntries(definitions.map((d) => [d.key, bestWorst(sites, d.key)]));
+  const cell = (r: SiteKpiRow, key: (typeof definitions)[number]['key'], unit: KpiUnit, isTotal = false) => {
+    const m = marks[key];
+    const id = r.siteId ?? '';
+    const best = !isTotal && m.best.includes(id);
+    const worst = !isTotal && m.worst.includes(id);
+    return (
+      <td key={key} className={`px-3 py-2 text-right whitespace-nowrap ${best ? 'bg-emerald-50 font-semibold text-emerald-800' : worst ? 'bg-rose-50 font-semibold text-rose-800' : ''}`}>
+        {fmtKpi(unit, r.values[key])}
+        {best && <span className="sr-only"> (la mejor)</span>}
+        {worst && <span className="sr-only"> (la más baja)</span>}
+      </td>
+    );
+  };
+  return (
+    <>
+      <Card className="overflow-hidden p-0">
+        <div className="overflow-x-auto focus:outline-2 focus:outline-brand-600" tabIndex={0} role="region" aria-label="Tabla de indicadores por sede (se desplaza de lado)">
+          <table className="min-w-full text-sm">
+            <caption className="sr-only">Indicadores por sede, últimos {days} días</caption>
+            <thead className="bg-slate-50 text-xs text-slate-600">
+              <tr>
+                <th scope="col" className="sticky left-0 bg-slate-50 px-3 py-2 text-left">Sede</th>
+                {definitions.map((d) => <th key={d.key} scope="col" className="px-3 py-2 text-right font-semibold" title={d.definition}>{d.label}</th>)}
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-slate-100">
+              {sites.map((r) => (
+                <tr key={r.siteId ?? 'sin-sede'}>
+                  <th scope="row" className="sticky left-0 bg-white px-3 py-2 text-left font-medium whitespace-nowrap">{r.name}</th>
+                  {definitions.map((d) => cell(r, d.key, d.unit))}
+                </tr>
+              ))}
+              <tr className="bg-slate-50">
+                <th scope="row" className="sticky left-0 bg-slate-50 px-3 py-2 text-left font-semibold whitespace-nowrap">{total.name}</th>
+                {definitions.map((d) => cell(total, d.key, d.unit, true))}
+              </tr>
+            </tbody>
+          </table>
+        </div>
+      </Card>
+      <p className="mt-2 flex flex-wrap gap-3 text-xs text-slate-600">
+        <span><span className="mr-1 inline-block h-3 w-3 rounded-sm bg-emerald-100 align-middle" aria-hidden />La mejor sede en ese indicador</span>
+        <span><span className="mr-1 inline-block h-3 w-3 rounded-sm bg-rose-100 align-middle" aria-hidden />La más baja</span>
+        <span>«—» = sin datos para calcularlo</span>
+      </p>
+      <Card className="mt-4">
+        <h2 className="mb-2 font-semibold">Cómo se calcula cada indicador</h2>
+        <dl className="grid gap-x-6 gap-y-2 text-sm md:grid-cols-2">
+          {definitions.map((d) => (
+            <div key={d.key}>
+              <dt className="font-medium">{d.label}</dt>
+              <dd className="text-slate-600">{d.definition} <span className="text-xs text-slate-500">({d.formula})</span></dd>
+            </div>
+          ))}
+        </dl>
+      </Card>
+    </>
   );
 }

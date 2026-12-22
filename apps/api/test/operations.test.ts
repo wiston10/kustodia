@@ -66,7 +66,7 @@ describe('centro de operaciones', () => {
     await setTestPlan(t, orgId, 'gratis');
     expect(kinds(await board(owner)).sort()).toEqual(['garantias_por_vencer', 'prestamos_vencidos', 'vencen_hoy']);
     await setTestPlan(t, orgId, 'empresarial');
-    expect(kinds(await board(owner))).toHaveLength(8);
+    expect(kinds(await board(owner))).toHaveLength(9);
   });
 
   it('no mezcla organizaciones', async () => {

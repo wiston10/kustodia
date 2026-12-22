@@ -1,9 +1,9 @@
 import { useState } from 'react';
-import { Copy, KeyRound, Trash2, Webhook } from 'lucide-react';
-import { SCOPE_LABEL, WEBHOOK_EVENTS, type ApiKey, type ApiScope, type WebhookDelivery, type WebhookEndpoint, type WebhookEvent } from '@kustodia/shared';
+import { Activity, Copy, KeyRound, Trash2, Webhook } from 'lucide-react';
+import { SCOPE_LABEL, WEBHOOK_EVENTS, type ApiKey, type DomainEvent, type ApiScope, type WebhookDelivery, type WebhookEndpoint, type WebhookEvent } from '@kustodia/shared';
 import { api } from '../lib/api';
 import { fmtDate } from '../lib/format';
-import { Alert, Button, Card, Field, inputCls, useLoad, confirmDialog } from '../ui';
+import { Alert, Button, Card, Empty, Field, inputCls, useLoad, confirmDialog } from '../ui';
 
 /** Un secreto que solo se ve una vez. */
 export function Once({ label, value, onClose }: { label: string; value: string; onClose: () => void }) {
@@ -155,5 +155,77 @@ function HookRow({ h, onChange }: { h: WebhookEndpoint; onChange: () => void }) 
         </ul>
       ))}
     </li>
+  );
+}
+
+const ENTITY_LABEL: Record<DomainEvent['entity'], string> = {
+  activo: 'Activo', prestamo: 'Préstamo', reserva: 'Reserva', solicitud: 'Solicitud', persona: 'Persona', incidencia: 'Incidencia',
+};
+/** Detalle corto de un evento: los datos que trae, en una línea. */
+const detail = (p: Record<string, unknown>) =>
+  Object.entries(p)
+    .filter(([, v]) => v !== null && v !== undefined && v !== '' && v !== false && typeof v !== 'object')
+    .map(([k, v]) => [k, v === true ? 'sí' : v] as const)
+    .map(([k, v]) => `${k}: ${typeof v === 'string' && /^\d{4}-\d{2}-\d{2}T/.test(v) ? fmtDate(v) : String(v)}`)
+    .join(' · ');
+
+/** Lo último que pasó en la organización, tal como lo reciben los webhooks y la API. */
+export function EventsCard() {
+  const [type, setType] = useState<WebhookEvent | ''>('');
+  // Páginas anteriores que se van sumando con «Ver anteriores»; se vacían al cambiar el tipo
+  const [older, setOlder] = useState<{ type: string; items: DomainEvent[]; more: boolean } | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const PAGE = 20;
+  const page = async (before?: string) => {
+    const q = new URLSearchParams({ limit: String(PAGE) });
+    if (type) q.set('type', type);
+    if (before) q.set('before', before);
+    return (await api<{ items: DomainEvent[] }>(`/events?${q}`)).items;
+  };
+  const first = useLoad(() => page(), [type]);
+  const extra = older?.type === type ? older : null;
+  const items = [...(first.data ?? []), ...(extra?.items ?? [])];
+  const more = extra ? extra.more : (first.data?.length ?? 0) === PAGE;
+  async function loadMore() {
+    try {
+      const list = await page(items[items.length - 1].id);
+      setOlder({ type, items: [...(extra?.items ?? []), ...list], more: list.length === PAGE });
+      setError(null);
+    } catch (e) {
+      setError((e as Error).message);
+    }
+  }
+  return (
+    <Card className="space-y-3 text-sm">
+      <h2 className="flex items-center gap-2 font-semibold"><Activity size={18} className="text-brand-700" /> Eventos</h2>
+      <p className="text-slate-600">
+        Todo lo que pasa queda como un evento con número propio. Tu sistema puede recibirlos por webhook o leerlos en orden con la API
+        (<code className="rounded bg-slate-100 px-1 text-xs">GET /api/v1/events?after=…</code>). Se guardan 180 días.
+      </p>
+      <Field label="Tipo de evento">
+        <select className={inputCls} value={type} onChange={(e) => setType(e.target.value as WebhookEvent | '')}>
+          <option value="">Todos</option>
+          {ALL.map((ev) => <option key={ev} value={ev}>{WEBHOOK_EVENTS[ev]}</option>)}
+        </select>
+      </Field>
+      {first.error && <Alert>{first.error}</Alert>}
+      {!first.loading && items.length === 0 && !first.error && <Empty>Aún no hay eventos{type ? ' de este tipo' : ''}.</Empty>}
+      <ul className="divide-y divide-slate-100">
+        {items.map((e) => (
+          <li key={e.id} className="py-2">
+            <div className="flex flex-wrap items-baseline justify-between gap-x-3">
+              <span className="font-medium">{WEBHOOK_EVENTS[e.type] ?? e.type}</span>
+              <span className="text-xs text-slate-500">{fmtDate(e.occurredAt)}</span>
+            </div>
+            <div className="text-xs text-slate-600">
+              {ENTITY_LABEL[e.entity]}{e.actorName ? ` · por ${e.actorName}` : ''}{detail(e.payload) ? ` · ${detail(e.payload)}` : ''}
+            </div>
+            <div className="text-[11px] text-slate-500">{e.id} · versión {e.version}</div>
+          </li>
+        ))}
+      </ul>
+      {more && <Button variant="ghost" onClick={loadMore}>Ver anteriores</Button>}
+      {error && <Alert>{error}</Alert>}
+    </Card>
   );
 }

@@ -12,6 +12,12 @@ const OPS: Op[] = [
   ['get', '/assets/{id}/maintenance', 'Mantenimientos de un activo y costo total'],
   ['post', '/assets/{id}/maintenance', 'Enviar a mantenimiento', { 'reason!': 'string', kind: 'correctivo|preventivo', provider: 'string' }],
   ['post', '/maintenance/{id}/close', 'Terminar un mantenimiento', { 'resolution!': 'string', cost: 'number', provider: 'string', condition: 'bueno|regular|danado' }],
+  ['get', '/incidents', 'Incidencias. Filtros: status (abiertas, cerradas, todas), severity, kind, assetId, siteId, q, page, pageSize'],
+  ['get', '/incidents/{id}', 'Una incidencia con su bitácora'],
+  ['post', '/incidents', 'Abrir una incidencia (daño, pérdida, robo o falla)', { 'kind!': 'dano|perdida|robo|falla|otro', assetCode: 'string', assetId: 'uuid', severity: 'alta|media|baja', title: 'string', description: 'string', assignedTo: 'uuid', dueAt: 'date-time' }],
+  ['patch', '/incidents/{id}', 'Cambiar gravedad, estado, responsable o fecha límite', { severity: 'alta|media|baja', status: 'abierta|en_curso', assignedTo: 'uuid', dueAt: 'date-time' }],
+  ['post', '/incidents/{id}/notes', 'Agregar una nota a la bitácora', { 'body!': 'string' }],
+  ['post', '/incidents/{id}/close', 'Cerrar una incidencia', { 'outcome!': 'resuelta|descartada', 'resolution!': 'string', borrowerCharge: 'number' }],
   ['post', '/assets/{id}/retire', 'Dar de baja (no se puede deshacer)', { 'reason!': 'string', kind: 'perdida|robo|dano|obsoleto|otro' }],
   ['get', '/borrowers', 'Lista de personas. Filtros: search, page, pageSize'],
   ['post', '/borrowers', 'Registrar una persona', { 'code!': 'string', 'fullName!': 'string', email: 'string', phone: 'string', groupName: 'string', cardCode: 'string' }],
@@ -34,7 +40,10 @@ const OPS: Op[] = [
   ['post', '/transfers', 'Despachar un traslado', { 'toSiteId!': 'uuid', 'assetCodes!': 'string[]', notes: 'string' }],
   ['post', '/transfers/{id}/receive', 'Recibir un traslado, completo o solo algunos activos', { assetCodes: 'string[]' }],
   ['get', '/metrics', 'Métricas. Filtros: days, siteId'],
-  ['get', '/reports/{type}', 'Informe en archivo. type: inventario, prestamos, vencidos, mantenimiento, auditoria. Filtros: format (xlsx, pdf), days, siteId'],
+  ['get', '/events', 'Eventos de negocio en orden (llave de gestión). Para leer sin webhooks: guarda next y pide ?after=next. Filtros: after, before, type, entityId, limit (hasta 500)'],
+  ['get', '/events/catalog', 'Catálogo de eventos: tipo, descripción, entidad y versión del formato'],
+  ['get', '/metrics/sites', 'Indicadores por sede con su definición (disponibilidad, uso, a tiempo, vencidos, incidencias, costos). Filtro: days'],
+  ['get', '/reports/{type}', 'Informe en archivo. type: inventario, prestamos, vencidos, mantenimiento, sedes, auditoria. Filtros: format (xlsx, pdf), days, siteId'],
 ];
 
 const schema = (t: string): object => {

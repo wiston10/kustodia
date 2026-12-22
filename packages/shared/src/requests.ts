@@ -1,3 +1,4 @@
+import type { RequestApproval } from './approvals';
 export type RequestKind = 'prestamo' | 'renovacion' | 'dano';
 export type RequestStatus = 'pendiente' | 'aprobada' | 'rechazada' | 'usada' | 'cancelada';
 export type RequestSource = 'mostrador' | 'portal' | 'kiosco';
@@ -24,6 +25,8 @@ export interface LoanRequest {
   decidedAt: string | null;
   decisionNote: string | null;
   createdAt: string;
+  /** Niveles de visto bueno, si una regla de aprobación aplica; null = un solo visto bueno de quien administra. */
+  approval: RequestApproval | null;
 }
 
 export const REQUEST_KIND: Record<RequestKind, string> = { prestamo: 'Préstamo', renovacion: 'Renovación', dano: 'Daño reportado' };

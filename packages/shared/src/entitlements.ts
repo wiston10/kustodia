@@ -15,6 +15,7 @@ export const FEATURES = [
   'renovaciones',
   'solicitudes',
   'mantenimiento',
+  'incidencias',
   'importacion',
   'informes_exportacion',
   'habeas_data',
@@ -37,6 +38,7 @@ export const FEATURE_LABEL: Record<Feature, string> = {
   renovaciones: 'Renovaciones',
   solicitudes: 'Solicitudes y aprobaciones',
   mantenimiento: 'Mantenimiento',
+  incidencias: 'Incidencias',
   importacion: 'Importar desde Excel',
   informes_exportacion: 'Informes con exportación',
   habeas_data: 'Habeas Data',
@@ -59,6 +61,7 @@ export const FEATURE_DESCRIPTION: Record<Feature, string> = {
   renovaciones: 'Extiende la fecha de devolución de un préstamo sin devolverlo y volverlo a prestar.',
   solicitudes: 'Las personas piden activos y alguien del equipo aprueba antes de entregar.',
   mantenimiento: 'Lleva el historial de reparaciones, costos y proveedores de cada activo.',
+  incidencias: 'Daños, pérdidas y robos como casos con responsable, fecha límite, seguimiento y cierre.',
   importacion: 'Carga cientos de activos o personas de una vez desde un archivo de Excel.',
   informes_exportacion: 'Indicadores de uso y retrasos, con informes descargables en Excel y PDF.',
   habeas_data: 'Política de datos, autorizaciones, solicitudes de titulares y anonimización (Ley 1581).',
@@ -103,14 +106,15 @@ export interface PlanEntitlements {
 /** Lo que trae todo plan, también el gratis. */
 export const CORE_SECTIONS = ['Préstamos y devoluciones con QR', 'Escáner', 'Activos', 'Personas', 'Lector de carnet', 'Panel', 'Calendario', 'Avisos por correo'];
 
-const BASICO: Feature[] = ['reservas', 'renovaciones', 'solicitudes', 'mantenimiento', 'importacion', 'informes_exportacion', 'habeas_data', 'multisede', 'avisos_whatsapp'];
+const BASICO: Feature[] = ['reservas', 'renovaciones', 'solicitudes', 'mantenimiento', 'incidencias', 'importacion', 'informes_exportacion', 'habeas_data', 'multisede', 'avisos_whatsapp'];
 const PRO: Feature[] = [...BASICO, 'autoservicio', 'inteligencia', 'asistente', 'ubicacion', 'api_webhooks', 'fotos_firmas'];
 const EMPRESARIAL: Feature[] = [...PRO, 'lockers', 'marca_blanca', 'auditoria_exportacion'];
 const NO_INTEGRATION_LIMITS: IntegrationLimits = { apiKeys: null, webhooks: null };
 const usage = (assistantQuestionsPerDay: number | null): UsageLimits => ({ assistantQuestionsPerDay, apiRequestsPerMinute: null, storageMb: null });
 
 /**
- * Matriz comercial aprobada el 21-dic-2026. Cada plan abre las secciones del anterior y suma las suyas.
+ * Matriz comercial aprobada el 21-dic-2026 (Incidencias se sumó a Básico el 22-dic-2026, junto a Mantenimiento).
+ * Cada plan abre las secciones del anterior y suma las suyas.
  * Bajar de plan no borra datos: las secciones que se pierden quedan cerradas y vuelven tal cual al subir.
  * Las excepciones por organización (piloto, negociación) se ponen desde la consola de plataforma.
  */

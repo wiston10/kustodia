@@ -14,6 +14,7 @@ export interface CustodySummary {
   /** Días en total en manos de alguien (los préstamos abiertos cuentan hasta `now`). */
   daysOnLoan: number;
   maintenanceCount: number;
+  incidentCount: number;
   transfers: number;
   firstAt: string | null;
 }
@@ -29,6 +30,7 @@ export function custodySummary(events: AssetEvent[], now = new Date()): CustodyS
   const spans: CustodySpan[] = [];
   let open: CustodySpan | null = null;
   let maintenanceCount = 0;
+  let incidentCount = 0;
   let transfers = 0;
   for (const e of asc) {
     if (e.type === 'PRESTADO') {
@@ -38,10 +40,11 @@ export function custodySummary(events: AssetEvent[], now = new Date()): CustodyS
       open.to = e.at;
       open = null;
     } else if (e.type === 'MANTENIMIENTO_INICIO') maintenanceCount++;
+    else if (e.type === 'INCIDENCIA_ABIERTA') incidentCount++;
     else if (e.type === 'TRASLADO_SALIDA') transfers++;
   }
   const daysOnLoan = spans.reduce((n, s) => n + (new Date(s.to ?? now).getTime() - new Date(s.from).getTime()) / DAY_MS, 0);
-  return { spans: spans.reverse(), loans: spans.length, daysOnLoan: Math.round(daysOnLoan * 10) / 10, maintenanceCount, transfers, firstAt: asc[0]?.at ?? null };
+  return { spans: spans.reverse(), loans: spans.length, daysOnLoan: Math.round(daysOnLoan * 10) / 10, maintenanceCount, incidentCount, transfers, firstAt: asc[0]?.at ?? null };
 }
 
 /** «3 días», «5 h», «20 min». */

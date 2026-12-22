@@ -29,7 +29,7 @@ export function createNotifier(db: Db, clock: Clock, messenger: Messenger, appUr
     orgId: string;
     loanId?: string;
     borrowerId?: string;
-    kind: 'por_vencer' | 'vencido' | 'plan' | 'prueba' | 'solicitud' | 'zona';
+    kind: 'por_vencer' | 'vencido' | 'plan' | 'prueba' | 'solicitud' | 'zona' | 'incidencia' | 'aprobacion' | 'resumen';
     channel: NotifyChannel;
     recipient: string;
     subject: string;
@@ -187,6 +187,34 @@ export function createNotifier(db: Db, clock: Clock, messenger: Messenger, appUr
           key: `zona:${assetId}:${r.user_id}:${at.toISOString()}`,
         });
       }
+    },
+    /** Correo a alguien del equipo (aprobaciones que esperan). Sale con la siguiente tanda; `key` evita repetirlo. */
+    async staffEmail(n: { orgId: string; recipient: string; subject: string; body: string; key: string }) {
+      await enqueue({ ...n, kind: 'aprobacion', channel: 'email' });
+    },
+    /** Resumen semanal al dueño o un administrador. `key` evita mandarlo dos veces la misma semana. */
+    async digestEmail(n: { orgId: string; recipient: string; subject: string; body: string; key: string }) {
+      await enqueue({ ...n, kind: 'resumen', channel: 'email' });
+    },
+    appUrl,
+    /** Le avisa por correo a quien le asignan una incidencia. Sale con la siguiente tanda de avisos. */
+    async incidentAssigned(id: string) {
+      const r = (
+        await db.pool.query(
+          `SELECT i.org_id, i.number, i.title, i.severity, i.due_at, i.assigned_to, a.code, u.email, u.name AS user_name, o.timezone FROM incidents i
+             JOIN assets a ON a.id = i.asset_id JOIN users u ON u.id = i.assigned_to AND u.is_active JOIN organizations o ON o.id = i.org_id
+            WHERE i.id = $1`,
+          [id]
+        )
+      ).rows[0];
+      if (!r?.email) return;
+      const code = `INC-${r.number}`;
+      await enqueue({
+        orgId: r.org_id, kind: 'incidencia', channel: 'email', recipient: r.email,
+        subject: `Te asignaron la incidencia ${code}`,
+        body: `Hola, ${r.user_name}.\nQuedaste a cargo de ${code}: ${r.title} (activo ${r.code}, gravedad ${r.severity}).\nHay que resolverla a más tardar el ${localDate(r.due_at, r.timezone)}.\nÁbrela en ${appUrl}/incidencias/${id}`,
+        key: `incidencia:${id}:${r.assigned_to}:${clock.now().getTime()}`,
+      });
     },
     async run() {
       await queueLoans();

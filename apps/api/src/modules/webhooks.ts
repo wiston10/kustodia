@@ -1,13 +1,14 @@
 import { createHmac, randomBytes } from 'node:crypto';
 import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
-import { EVENT_NAME, WEBHOOK_EVENTS, type AssetEventType, type WebhookDelivery, type WebhookEndpoint, type WebhookEvent } from '@kustodia/shared';
+import { EVENT_NAME, EVENT_VERSION, WEBHOOK_EVENTS, type AssetEventType, type WebhookDelivery, type WebhookEndpoint, type WebhookEvent } from '@kustodia/shared';
 import type { Db, Queryable } from '../db/db';
 import type { Clock } from '../lib/clock';
 import { AppError } from '../lib/errors';
 import { checkUrl, safePost } from '../lib/safeRequest';
 import { ROLES } from '../plugins/auth';
 import { idParam } from './context';
+import { emitEvent, purgeDomainEvents } from './domainEvents';
 
 const MIN = 60_000;
 /** Espera antes de cada reintento; al agotarlos el envío queda fallido. Cubre un día y medio de caída. */
@@ -19,17 +20,20 @@ const PARALLEL = 10;
 /** Deja los envíos en la base dentro de la misma transacción del cambio: si el cambio se deshace, no se avisa. */
 export async function enqueueWebhooks(
   q: Queryable,
-  e: { orgId: string; event: WebhookEvent; eventId: string; assetId: string; borrowerId?: string | null; loanId?: string | null; at: Date; data?: Record<string, unknown> }
+  e: {
+    orgId: string; event: WebhookEvent; eventId: string; entity: string; entityId: string; assetId?: string | null;
+    borrowerId?: string | null; loanId?: string | null; at: Date; data?: Record<string, unknown>;
+  }
 ) {
   await q.query(
     `INSERT INTO webhook_deliveries (endpoint_id, event, payload, next_at, created_at)
-     SELECT w.id, $2, JSON_OBJECT('id', $3, 'evento', $2, 'fecha', $4, 'datos', JSON_OBJECT(
-              'activo', JSON_OBJECT('id', a.id, 'codigo', a.code, 'nombre', a.name),
+     SELECT w.id, $2, JSON_OBJECT('id', $3, 'evento', $2, 'version', $10, 'entidad', $11, 'entidadId', $12, 'fecha', $4, 'datos', JSON_OBJECT(
+              'activo', CASE WHEN a.id IS NULL THEN NULL ELSE JSON_OBJECT('id', a.id, 'codigo', a.code, 'nombre', a.name) END,
               'persona', CASE WHEN b.id IS NULL THEN NULL ELSE JSON_OBJECT('id', b.id, 'codigo', b.code, 'nombre', b.full_name) END,
               'prestamoId', $7, 'detalle', JSON_EXTRACT($8, '$'))), $9, $9
-       FROM webhook_endpoints w JOIN assets a ON a.id = $5 LEFT JOIN borrowers b ON b.id = $6
+       FROM webhook_endpoints w LEFT JOIN assets a ON a.id = $5 LEFT JOIN borrowers b ON b.id = $6
       WHERE w.org_id = $1 AND w.is_active AND JSON_CONTAINS(w.events, JSON_QUOTE($2))`,
-    [e.orgId, e.event, e.eventId, e.at.toISOString(), e.assetId, e.borrowerId ?? null, e.loanId ?? null, e.data ?? {}, e.at]
+    [e.orgId, e.event, e.eventId, e.at.toISOString(), e.assetId ?? null, e.borrowerId ?? null, e.loanId ?? null, e.data ?? {}, e.at, EVENT_VERSION, e.entity, e.entityId]
   );
 }
 export const webhookEvent = (type: AssetEventType) => EVENT_NAME[type];
@@ -94,8 +98,8 @@ export function createWebhookSender(db: Db, clock: Clock, allowPrivate: boolean)
       );
       if (rows.length) await c.query('UPDATE loans SET overdue_event_at = $1 WHERE id = ANY($2)', [now, rows.map((r) => r.id)]);
       for (const l of rows) {
-        await enqueueWebhooks(c, {
-          orgId: l.org_id, event: 'prestamo.vencido', eventId: `vencido_${l.id}`, assetId: l.asset_id, borrowerId: l.borrower_id, loanId: l.id, at: now, data: { vencio: l.due_at.toISOString() },
+        await emitEvent(c, {
+          orgId: l.org_id, type: 'prestamo.vencido', entityId: l.id, assetId: l.asset_id, borrowerId: l.borrower_id, loanId: l.id, at: now, data: { vencio: l.due_at.toISOString() },
         });
       }
     });
@@ -106,6 +110,7 @@ export function createWebhookSender(db: Db, clock: Clock, allowPrivate: boolean)
     );
     for (let i = 0; i < rows.length; i += PARALLEL) await Promise.all(rows.slice(i, i + PARALLEL).map(deliver));
     await db.pool.query(`DELETE FROM webhook_deliveries WHERE created_at < $1`, [new Date(now.getTime() - 30 * 1440 * MIN)]);
+    await purgeDomainEvents(db, clock);
   }
   return { run, post };
 }

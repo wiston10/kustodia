@@ -25,7 +25,7 @@ describe('cadena de custodia', () => {
   });
 
   it('sin historial no inventa nada', () => {
-    expect(custodySummary([])).toEqual({ spans: [], loans: 0, daysOnLoan: 0, maintenanceCount: 0, transfers: 0, firstAt: null });
+    expect(custodySummary([])).toEqual({ spans: [], loans: 0, daysOnLoan: 0, maintenanceCount: 0, incidentCount: 0, transfers: 0, firstAt: null });
   });
 
   it('duraciones legibles', () => {

@@ -32,6 +32,10 @@ import { createDecisions, requestRoutes } from './modules/requests';
 import { reservationRoutes } from './modules/reservations';
 import { dashboardRoutes } from './modules/dashboard';
 import { operationsRoutes } from './modules/operations';
+import { incidentRoutes } from './modules/incidents';
+import { approvalRuleRoutes, runApprovalNotices } from './modules/approvals';
+import { runWeeklyDigest } from './modules/digest';
+import { domainEventRoutes } from './modules/domainEvents';
 import { auditHook, auditRoutes } from './modules/audit';
 import { offlineRoutes } from './modules/offline';
 import { reportRoutes } from './modules/reports';
@@ -162,15 +166,18 @@ export async function buildApp(deps: AppDeps) {
       await v1.register(notificationRoutes, { db, notifier, clock });
       await v1.register(dashboardRoutes, { db, clock });
       await v1.register(operationsRoutes, { db, clock });
+      await v1.register(incidentRoutes, { db, clock, notifier });
+      await v1.register(approvalRuleRoutes, { db });
       v1.get('/openapi.json', async () => openapi(deps.billing?.appUrl ?? 'http://localhost:3000'));
       await v1.register(apiKeyRoutes, { db, clock });
       await v1.register(webhookRoutes, { db, clock, sender, allowPrivate });
+      await v1.register(domainEventRoutes, { db });
       await v1.register(offlineRoutes, { db, clock });
       await v1.register(reportRoutes, { db, clock });
       await v1.register(insightRoutes, { db, insights });
-      await v1.register(assistantRoutes, { db, clock, insights, assistant: deps.assistant ?? { engine: null, dailyLimit: 100 } });
+      await v1.register(assistantRoutes, { db, clock, insights, assistant: deps.assistant ?? { engine: null, dailyLimit: 100 }, appUrl });
       await v1.register(auditRoutes, { db });
-      await v1.register(platformRoutes, { db, throttle, dynamicCodes, clock });
+      await v1.register(platformRoutes, { db, throttle, dynamicCodes, clock, prices: deps.billing?.prices ?? DEFAULT_PLAN_PRICES_COP });
     },
     { prefix: '/api/v1' }
   );
@@ -182,6 +189,8 @@ export async function buildApp(deps: AppDeps) {
       [
         { name: 'vencimiento de planes', run: () => expirePlans(db.pool, clock.now()) },
         { name: 'excepciones comerciales vencidas', run: () => syncAssetLimits(db.pool, clock.now()) },
+        { name: 'aprobaciones', run: () => runApprovalNotices(db, clock, notifier) },
+        { name: 'resumen semanal', run: () => runWeeklyDigest(db, clock, notifier) },
         { name: 'avisos', run: () => notifier.run() },
         { name: 'webhooks', run: () => sender.run() },
         { name: 'firmas y fotos antiguas', run: () => privacy.purgeImages() },

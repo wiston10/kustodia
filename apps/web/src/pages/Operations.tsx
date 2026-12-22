@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { AlertTriangle, CalendarClock, CheckCircle2, Clock, Inbox, RefreshCw, ShieldAlert, ShieldCheck, Truck, Wrench, type LucideIcon } from 'lucide-react';
+import { AlertTriangle, CalendarClock, CheckCircle2, Clock, Inbox, RefreshCw, ShieldAlert, ShieldCheck, Siren, Truck, Wrench, type LucideIcon } from 'lucide-react';
 import type { OperationsBoard, OperationsItem, OperationsQueue, OperationsQueueKind } from '@kustodia/shared';
 import type { Route } from '../App';
 import { api, qs } from '../lib/api';
@@ -28,6 +28,7 @@ const QUEUES: Record<OperationsQueueKind, QueueInfo> = {
   traslados_en_transito: { icon: Truck, title: 'Traslados en camino', empty: 'No hay traslados en camino.', when: (i) => `salió ${relative(i.at!)}`, more: { page: 'sedes' } },
   mantenimiento_abierto: { icon: Wrench, title: 'En mantenimiento', empty: 'Ningún activo está en mantenimiento.', when: (i) => `entró ${relative(i.at!)}` },
   garantias_por_vencer: { icon: ShieldAlert, title: 'Garantías por vencer (30 días)', empty: 'Ninguna garantía vence este mes.', when: (i) => `vence el ${fmtDateOnly(i.at)}`, more: { page: 'activos', warranty: 'por_vencer' } },
+  incidencias_abiertas: { icon: Siren, title: 'Incidencias abiertas', empty: 'No hay incidencias abiertas.', when: (i) => `${i.late ? 'venció' : 'vence'} ${relative(i.at!)}`, more: { page: 'incidencias' } },
   habeas_data: { icon: ShieldCheck, title: 'Habeas Data por responder', empty: 'No hay solicitudes de titulares abiertas.', when: (i) => `${i.late ? 'venció' : 'vence'} el ${fmtDateOnly(i.at)}`, more: { page: 'ajustes', section: 'privacidad' } },
 };
 
@@ -192,7 +193,7 @@ function Actions({ kind, item: i, go, can, onChange }: { kind: OperationsQueueKi
         </div>
       );
     case 'solicitudes_pendientes':
-      return can.manage ? (
+      return i.canDecide ? (
         <div className="flex gap-1">
           <Button variant="secondary" disabled={busy} onClick={() => run(() => api(`/requests/${i.id}/approve`, { body: {} }), 'Solicitud aprobada.')}>
             Aprobar
@@ -227,6 +228,12 @@ function Actions({ kind, item: i, go, can, onChange }: { kind: OperationsQueueKi
           Recibir todo
         </Button>
       ) : null;
+    case 'incidencias_abiertas':
+      return (
+        <Button variant="secondary" onClick={() => go({ page: 'incidencias', id: i.incidentId! })}>
+          Atender
+        </Button>
+      );
     case 'habeas_data':
       return (
         <Button variant="secondary" onClick={() => go({ page: 'ajustes', section: 'privacidad' })}>

@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useState, type ReactNode } from 'react';
-import { BarChart3, Boxes, Building2, LayoutDashboard, CalendarDays, Inbox, ListChecks, Lock, LogOut, MapPin, Menu, ScanLine, Settings, Users, ArrowLeftRight, Sparkles, WifiOff, type LucideIcon } from 'lucide-react';
+import { BarChart3, Boxes, Building2, LayoutDashboard, CalendarDays, Inbox, ListChecks, Lock, LogOut, MapPin, Menu, ScanLine, Settings, Users, ArrowLeftRight, Siren, Sparkles, WifiOff, type LucideIcon } from 'lucide-react';
 import type { Feature } from '@kustodia/shared';
 import { API_BASE, api, session, setUnauthorizedHandler, type SessionInfo } from './lib/api';
 import { cachedSession, refreshSnapshot } from './lib/offlineData';
@@ -10,6 +10,7 @@ import { AuthPage } from './pages/Auth';
 import { Landing } from './pages/Landing';
 import { DashboardPage } from './pages/Dashboard';
 import { OperationsPage } from './pages/Operations';
+import { IncidentsPage } from './pages/Incidents';
 import { ScanPage } from './pages/Scan';
 import { CalendarPage } from './pages/Calendar';
 import { AssetsPage } from './pages/Assets';
@@ -54,6 +55,7 @@ const NAV_GROUPS: { label: string; items: NavItem[] }[] = [
       { page: 'prestamos', label: 'Préstamos', icon: ArrowLeftRight },
       { page: 'reservas', label: 'Calendario', icon: CalendarDays },
       { page: 'solicitudes', label: 'Solicitudes', icon: Inbox, feature: 'solicitudes' },
+      { page: 'incidencias', label: 'Incidencias', icon: Siren, feature: 'incidencias' },
     ],
   },
   {
@@ -373,11 +375,12 @@ function Shell({ info, route, setRoute, login, logout, online, pending, setPendi
         {route.page === 'reservas' && <CalendarPage go={go} can={can} asset={route.asset} />}
         {route.page === 'activos' && <AssetsPage id={route.id} warranty={route.warranty} go={go} can={can} />}
         {route.page === 'personas' && <BorrowersPage id={route.id} go={go} can={can} org={info.org} />}
+        {route.page === 'incidencias' && gated('incidencias', <IncidentsPage id={route.id} go={go} can={can} />)}
         {route.page === 'solicitudes' && gated('solicitudes', <RequestsPage go={go} can={can} onChange={countRequests} />)}
         {route.page === 'sedes' && <SitesPage go={go} can={can} />}
         {route.page === 'ubicacion' && gated('ubicacion', <LocationPage go={go} can={can} />)}
         {route.page === 'informes' && gated('informes', <ReportsPage go={go} can={can} />)}
-        {route.page === 'asistente' && gated('asistente', <AssistantPage />)}
+        {route.page === 'asistente' && gated('asistente', <AssistantPage go={go} />)}
         {route.page === 'ajustes' && <SettingsPage info={info} section={route.section} go={go} onChange={login} onLogout={leave} />}
       </main>
     </div>

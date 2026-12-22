@@ -467,6 +467,9 @@ Los webhooks hacen `POST` con JSON a tu servidor:
 {
   "id": "evt_120",
   "evento": "prestamo.creado",
+  "version": 1,
+  "entidad": "prestamo",
+  "entidadId": "…",
   "fecha": "2026-12-16T15:00:00.000Z",
   "datos": {
     "activo": { "id": "…", "codigo": "PORT-0001", "nombre": "Portátil" },
@@ -476,6 +479,9 @@ Los webhooks hacen `POST` con JSON a tu servidor:
   }
 }
 ```
+
+Si tu sistema prefiere leer en vez de recibir, `GET /api/v1/events?after=<último id>` entrega los mismos eventos en
+orden (ver [eventos.md](docs/eventos.md)).
 
 La cabecera `X-Kustodia-Signature` trae `t=<segundos>,v1=<firma>`. Compruébala con el secreto que se muestra al crear el
 webhook, sobre el cuerpo tal como llegó:
@@ -547,3 +553,9 @@ Todas las rutas cuelgan de `/api/v1`.
 - [Definiciones de métricas](docs/metricas.md)
 - [Sistema de diseño de la web](docs/design-system.md)
 - [Ciclo de vida y valor del activo](docs/ciclo-de-vida.md)
+- [Incidencias](docs/incidencias.md)
+- [Aprobaciones en varios niveles](docs/aprobaciones.md)
+- [Eventos de dominio](docs/eventos.md)
+- [Indicadores entre sedes](docs/indicadores.md)
+- [Asistente: anomalías y resumen semanal](docs/asistente.md)
+- [Consola comercial](docs/consola-comercial.md)

@@ -52,6 +52,19 @@ export function createClaudeEngine(cfg: { apiKey: string; model: string }): Assi
       }),
       betaZodTool({ name: 'resumen', description: 'Cuántos activos hay por estado y cuántos préstamos abiertos, vencidos y del último mes.', inputSchema: z.object({}), run: () => json(data.resumen()) }),
       betaZodTool({ name: 'riesgos', description: 'Préstamos abiertos con riesgo de devolverse tarde o perderse, con los motivos.', inputSchema: z.object({}), run: () => json(data.riesgos()) }),
+      betaZodTool({
+        name: 'fuera_de_lo_normal',
+        description: 'Cosas fuera de lo normal según reglas fijas: activos con incidencias repetidas, personas con varios vencidos, préstamos vencidos hace más de un mes, caída de devoluciones a tiempo en una sede, picos de préstamos y alzas del costo de mantenimiento.',
+        inputSchema: z.object({}),
+        run: () => json(data.anomalias()),
+      }),
+      betaZodTool({ name: 'incidencias_abiertas', description: 'Incidencias abiertas o en curso (daños, pérdidas, robos, fallas), con gravedad, responsable y fecha límite.', inputSchema: z.object({}), run: () => json(data.incidencias()) }),
+      betaZodTool({
+        name: 'indicadores_por_sede',
+        description: 'Compara las sedes: disponibilidad, uso, préstamos, porcentaje a tiempo, vencidos hoy, incidencias, costo de mantenimiento, pérdidas y valor del inventario. Las proporciones van de 0 a 1.',
+        inputSchema: z.object({ dias: z.number().int().min(1).max(365).describe('Periodo en días, por ejemplo 30') }),
+        run: (i) => json(data.sedes(i.dias)),
+      }),
       betaZodTool({ name: 'sugerencias_de_compra', description: 'Ocupación por categoría en los últimos 90 días y cuántas unidades convendría comprar.', inputSchema: z.object({}), run: () => json(data.compras()) }),
     ];
     const usage = { inputTokens: 0, outputTokens: 0 };
@@ -99,6 +112,19 @@ export async function basicAnswer(question: string, data: AssistantData): Promis
   if (/compr/.test(q)) {
     const buy = (await data.compras()).categorias.filter((c) => c.buy);
     return buy.length ? list('Convendría comprar:', buy.length, buy.map((c) => `${c.buy} de ${c.category} (uso de ${Math.round(c.occupancy * 100)} % en días cargados)`)) : 'Por ahora lo que tienes alcanza. No sugiero comprar nada.';
+  }
+  if (/anomal|raro|extran|fuera de lo normal|inusual/.test(q)) {
+    const a = (await data.anomalias()).anomalias;
+    return a.length ? list('Esto está fuera de lo normal:', a.length, a.map((x) => `${x.que}. ${x.detalle}`)) : 'No veo nada fuera de lo normal.';
+  }
+  if (/incidencia|dano|danad|roto|rota/.test(q)) {
+    const r = await data.incidencias();
+    return r.total ? list(`Hay ${r.total} incidencias abiertas:`, r.total, r.incidencias.map((i) => `${i.numero} ${i.titulo} (${i.codigo}), gravedad ${i.gravedad}${i.a_cargo ? `, a cargo de ${i.a_cargo}` : ''}${i.atrasada ? ', atrasada' : ''}`)) : 'No hay incidencias abiertas.';
+  }
+  if (/\bsedes\b|indicador/.test(q)) {
+    const r = await data.sedes(30);
+    const pct = (v: number | null) => (v === null ? 'sin datos' : `${Math.round(v * 100)} %`);
+    return list('Últimos 30 días por sede:', r.sedes.length, r.sedes.map((s) => `${s.sede}: ${s.loans} préstamos, ${pct(s.onTime)} a tiempo, ${s.overdueNow} vencidos hoy, disponibilidad ${pct(s.availability)}`));
   }
   if (/riesgo|perder|retras/.test(q)) {
     const r = (await data.riesgos()).prestamos;

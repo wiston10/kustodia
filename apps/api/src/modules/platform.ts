@@ -8,7 +8,10 @@ import { verifyPassword } from '../lib/password';
 import type { TokenClaims } from '../plugins/auth';
 import type { Clock } from '../lib/clock';
 import { systemClock } from '../lib/clock';
-import { FEATURES, OVERRIDE_KINDS, type Feature } from '@kustodia/shared';
+import {
+  DEFAULT_PLAN_PRICES_COP, FEATURES, isNearLimit, isPaying, mrrByPlan, OVERRIDE_KINDS, PAID_PLANS, RENEWAL_DAYS, TRIAL_ENDING_DAYS,
+  type CommercialOrg, type CommercialSummary, type Feature, type PaidPlan, type Plan,
+} from '@kustodia/shared';
 import { recordBillingChange, toBillingChange } from './billingLog';
 import { toOverride } from './entitlements';
 import { syncAssetLimits } from './planService';
@@ -58,7 +61,10 @@ const overrideBody = z.discriminatedUnion('kind', [
 ]).and(z.object({ reason, expiresAt: futureDate.nullish() }));
 
 /** Rutas del super admin: ve y gestiona todas las organizaciones. */
-export async function platformRoutes(app: FastifyInstance, opts: { db: Db; throttle: LoginThrottle; dynamicCodes: DynamicCodes | null; clock?: Clock }) {
+export async function platformRoutes(
+  app: FastifyInstance,
+  opts: { db: Db; throttle: LoginThrottle; dynamicCodes: DynamicCodes | null; clock?: Clock; prices?: Record<PaidPlan, number> }
+) {
   const { db } = opts;
   const clock = opts.clock ?? systemClock;
   const platform = { preHandler: app.requirePlatform() };
@@ -111,6 +117,62 @@ export async function platformRoutes(app: FastifyInstance, opts: { db: Db; throt
         (SELECT min(email) FROM users u WHERE u.org_id = o.id AND u.role = 'owner') AS owner_email
       FROM organizations o ORDER BY o.created_at DESC`);
     return rows.map(toPlatformOrg);
+  });
+
+  /** Resumen comercial: ingreso recurrente, pruebas por terminar, renovaciones y candidatas a subir de plan. */
+  app.get('/platform/commercial', platform, async (): Promise<CommercialSummary> => {
+    const now = (opts.clock ?? { now: () => new Date() }).now();
+    const prices = opts.prices ?? DEFAULT_PLAN_PRICES_COP;
+    const day = 86_400_000;
+    const ago30 = new Date(now.getTime() - 30 * day);
+    const [orgs, pay] = await Promise.all([
+      db.pool.query(`
+        SELECT o.id, o.name, o.plan, o.billing_status, o.is_active, o.plan_until, o.asset_limit, o.created_at,
+          CAST((SELECT count(*) FROM assets a WHERE a.org_id = o.id AND a.status <> 'baja') AS SIGNED) AS assets,
+          (SELECT min(email) FROM users u WHERE u.org_id = o.id AND u.role = 'owner') AS owner_email
+        FROM organizations o`),
+      db.pool.query(
+        `SELECT CAST(coalesce(sum(CASE WHEN paid_at >= $1 THEN amount_cop END), 0) AS SIGNED) last30,
+                CAST(coalesce(sum(CASE WHEN paid_at < $1 THEN amount_cop END), 0) AS SIGNED) prev30,
+                CAST(count(CASE WHEN paid_at >= $1 THEN 1 END) AS SIGNED) n30
+           FROM payments WHERE status = 'aprobado' AND provider <> 'simulado' AND paid_at >= $2 AND paid_at <= $3`,
+        [ago30, new Date(now.getTime() - 60 * day), now]),
+    ]);
+    const list = orgs.rows.map((o) => {
+      const planUntil = o.plan_until ? new Date(o.plan_until) : null;
+      const org: CommercialOrg = {
+        id: o.id, name: o.name, plan: o.plan, ownerEmail: o.owner_email, planUntil: planUntil?.toISOString() ?? null, assets: Number(o.assets), assetLimit: Number(o.asset_limit),
+      };
+      return {
+        org, planUntil, createdAt: new Date(o.created_at), active: Boolean(o.is_active),
+        paying: isPaying({ plan: o.plan, billingStatus: o.billing_status, isActive: Boolean(o.is_active), planUntil }, now),
+        trial: Boolean(o.is_active) && o.billing_status === 'prueba' && (!planUntil || planUntil > now),
+      };
+    });
+    const within = (d: Date | null, days: number) => Boolean(d && d > now && d.getTime() - now.getTime() <= days * day);
+    const mrr = mrrByPlan(list.map((x) => ({ plan: x.org.plan, paying: x.paying })), prices);
+    const byDate = (a: { org: CommercialOrg }, b: { org: CommercialOrg }) => (a.org.planUntil ?? '').localeCompare(b.org.planUntil ?? '');
+    return {
+      mrrCop: Object.values(mrr).reduce((s, v) => s + v, 0),
+      revenue: { last30Cop: Number(pay.rows[0].last30), previous30Cop: Number(pay.rows[0].prev30), payments30: Number(pay.rows[0].n30) },
+      counts: {
+        organizations: list.length,
+        paying: list.filter((x) => x.paying).length,
+        trials: list.filter((x) => x.trial).length,
+        free: list.filter((x) => x.active && x.org.plan === 'gratis').length,
+        suspended: list.filter((x) => !x.active).length,
+        new30: list.filter((x) => x.createdAt >= ago30).length,
+      },
+      byPlan: (['gratis', ...PAID_PLANS] as Plan[]).map((plan) => ({
+        plan,
+        organizations: list.filter((x) => x.org.plan === plan).length,
+        paying: list.filter((x) => x.org.plan === plan && x.paying).length,
+        mrrCop: plan === 'gratis' ? 0 : mrr[plan],
+      })),
+      trialsEnding: list.filter((x) => x.trial && within(x.planUntil, TRIAL_ENDING_DAYS)).sort(byDate).map((x) => x.org),
+      renewals: list.filter((x) => x.paying && within(x.planUntil, RENEWAL_DAYS)).sort(byDate).map((x) => x.org),
+      nearLimit: list.filter((x) => x.active && isNearLimit(x.org.assets, x.org.assetLimit)).sort((a, b) => b.org.assets / b.org.assetLimit - a.org.assets / a.org.assetLimit).map((x) => x.org),
+    };
   });
 
   app.patch<{ Params: { id: string } }>('/platform/organizations/:id', platform, async (req) => {

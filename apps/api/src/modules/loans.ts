@@ -8,7 +8,9 @@ import type { Clock } from '../lib/clock';
 import { AppError } from '../lib/errors';
 import { ROLES } from '../plugins/auth';
 import { ctxOf, idParam, optText, paging, type Ctx } from './context';
+import { emitEvent } from './domainEvents';
 import { addEvent } from './events';
+import { createIncident } from './incidents';
 import { getOrganizationEntitlements, hasFeature } from './entitlements';
 import { pointBody, recordPosition } from './location';
 import { assertConsent } from './privacy';
@@ -137,7 +139,7 @@ export function createLoanService(db: Db, clock: Clock) {
           throw new AppError('LOAN_LIMIT', `${borrower.full_name} ya tiene ${open} préstamo(s) abiertos (máximo ${policy.maxOpenLoansPerBorrower}).`);
         }
 
-        const approval = await approvedRequest(c, ctx, asset, borrower.id, at);
+        const approval = await approvedRequest(c, ctx, asset, borrower.id, at, features.includes('solicitudes'));
         const dueAt = input.dueAt ? new Date(input.dueAt) : approval ? new Date(approval.ends_at) : new Date(at.getTime() + (asset.default_loan_hours ?? 24) * 3_600_000);
         if (dueAt <= at) throw new AppError('BAD_REQUEST', 'La fecha de devolución debe ser posterior al préstamo.');
         if (approval && asset.requires_approval && !ctx.canApprove && dueAt > new Date(approval.ends_at)) {
@@ -266,13 +268,29 @@ export function createLoanService(db: Db, clock: Clock) {
         data: { estado: condition, sinConexion: offline, ...(damageText ? { danos: damageText } : {}), ...(movedTo ? { sede: movedTo } : {}) },
       });
       if (input.position) await recordPosition(c, { orgId: ctx.orgId, assetId: asset.id, loanId: loan.id, source: 'devolucion', point: input.position, at });
+      const detail = [damageText, input.notes].filter(Boolean).join('. ');
+      let maintenanceId: string | null = null;
       if (sentToMaintenance) {
-        const detail = [damageText, input.notes].filter(Boolean).join('. ');
-        await c.query(
-          'INSERT INTO maintenance (org_id, asset_id, reason, opened_by, opened_at, photos, loan_id) VALUES ($1,$2,$3,$4,$5,$6,$7)',
-          [ctx.orgId, asset.id, 'Devuelto dañado' + (detail ? `: ${detail}` : ''), ctx.userId, at, input.photos, loan.id]
-        );
+        maintenanceId = (
+          await c.query(
+            'INSERT INTO maintenance (org_id, asset_id, reason, opened_by, opened_at, photos, loan_id) VALUES ($1,$2,$3,$4,$5,$6,$7) RETURNING id',
+            [ctx.orgId, asset.id, 'Devuelto dañado' + (detail ? `: ${detail}` : ''), ctx.userId, at, input.photos, loan.id]
+          )
+        ).rows[0].id;
         await addEvent(c, { orgId: ctx.orgId, assetId: asset.id, type: 'MANTENIMIENTO_INICIO', actorId: ctx.userId, at, data: { motivo: 'Devuelto dañado' } });
+      }
+      // Lo que vuelve dañado queda como incidencia: alguien decide si se repara, se cobra o se descarta
+      if (condition === 'danado' && (await hasFeature(c, ctx.orgId, 'incidencias', clock.now()))) {
+        await createIncident(c, ctx, at, {
+          assetId: asset.id,
+          kind: 'dano',
+          title: `Devuelto dañado: ${asset.name}`,
+          description: detail || null,
+          photos: input.photos,
+          loanId: loan.id,
+          borrowerId: loan.borrower_id,
+          maintenanceId,
+        });
       }
 
       let sanction: Sanction | null = null;
@@ -286,6 +304,10 @@ export function createLoanService(db: Db, clock: Clock) {
           )
         ).rows[0];
         sanction = toSanction(s);
+        await emitEvent(c, {
+          orgId: ctx.orgId, type: 'persona.sancionada', entityId: loan.borrower_id, assetId: loan.asset_id, borrowerId: loan.borrower_id, loanId: loan.id, actorId: ctx.userId, at,
+          data: { tipo: 'bloqueo', motivo: s.reason, hasta: new Date(s.ends_at).toISOString(), automatica: true },
+        });
       }
       return { loan: await loanById(c, loan.id), sanction, sentToMaintenance, movedTo };
     });

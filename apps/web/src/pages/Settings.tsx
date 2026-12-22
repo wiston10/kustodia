@@ -6,12 +6,13 @@ import { biometricError, deviceName, startRegistration, useBiometricsAvailable }
 import { BillingPage } from './Billing';
 import type { Route } from '../App';
 import { SETTINGS_SECTIONS, type SettingsSection } from '../lib/router';
-import { ApiKeysCard, WebhooksCard } from './Integrations';
+import { ApiKeysCard, EventsCard, WebhooksCard } from './Integrations';
 import { BrandingCard } from './Branding';
 import { PrivacyCard } from './Privacy';
 import { AssistantCard } from './Assistant';
 import { KiosksCard, PortalCard } from './SelfService';
 import { NotificationsCard } from './Notifications';
+import { ApprovalRulesCard } from './Approvals';
 import { useSites } from './Sites';
 import { Alert, Button, Card, Field, Gate, inputCls, LockedCard, LockedSection, PageHeader, Tabs, tabPanelProps, useLoad, confirmDialog, explainLocked, toast } from '../ui';
 import { usePlan } from '../lib/plan';
@@ -71,6 +72,11 @@ export function SettingsPage({
             <PolicyCard info={info} editable={isOwner} onChange={onChange} />
             {canManage && <CategoriesCard />}
             {canManage && (
+              <Gate feature="solicitudes" manage>
+                <ApprovalRulesCard />
+              </Gate>
+            )}
+            {canManage && (
               <Gate feature="marca_blanca" manage>
                 <BrandingCard info={info} onChange={onChange} />
               </Gate>
@@ -97,6 +103,7 @@ export function SettingsPage({
               <>
                 <ApiKeysCard />
                 <WebhooksCard />
+                <EventsCard />
               </>
             ) : (
               <LockedCard feature="api_webhooks" manage />

@@ -249,7 +249,9 @@ export type AssetEventType =
   | 'TRASLADO_SALIDA'
   | 'TRASLADO_LLEGADA'
   | 'SALIO_DE_ZONA'
-  | 'VOLVIO_A_ZONA';
+  | 'VOLVIO_A_ZONA'
+  | 'INCIDENCIA_ABIERTA'
+  | 'INCIDENCIA_CERRADA';
 
 /** Operación hecha en el escáner, posiblemente sin internet, que se sincroniza luego. */
 export type OfflineOperation =
@@ -339,7 +341,8 @@ export type OperationsQueueKind =
   | 'traslados_en_transito'
   | 'mantenimiento_abierto'
   | 'garantias_por_vencer'
-  | 'habeas_data';
+  | 'habeas_data'
+  | 'incidencias_abiertas';
 
 export interface OperationsItem {
   id: string;
@@ -354,6 +357,9 @@ export interface OperationsItem {
   borrowerId?: string;
   borrowerCode?: string;
   loanId?: string;
+  incidentId?: string;
+  /** Quien mira puede responder este caso (solicitudes con niveles de aprobación). */
+  canDecide?: boolean;
 }
 
 export interface OperationsQueue {

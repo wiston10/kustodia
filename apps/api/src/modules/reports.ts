@@ -1,6 +1,6 @@
 import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
-import { auditLabel, LOSS_KINDS, REPORT_LABEL, REPORT_TYPES, resolvePolicy, RETIRE_LABEL, type Metrics, type ReportType, type RetireKind } from '@kustodia/shared';
+import { auditLabel, LOSS_KINDS, SITE_KPIS, siteKpis, sumCounts, type SiteComparison, type SiteCounts, type SiteKpiRow, REPORT_LABEL, REPORT_TYPES, resolvePolicy, RETIRE_LABEL, type Metrics, type ReportType, type RetireKind } from '@kustodia/shared';
 import type { Db } from '../db/db';
 import type { Clock } from '../lib/clock';
 import { toPdf, toXlsx, type Column, type TableDoc } from '../lib/documents';
@@ -31,6 +31,73 @@ const rangeQuery = z.object({
 
 const STATUS: Record<string, string> = { disponible: 'Disponible', prestado: 'Prestado', mantenimiento: 'Mantenimiento', traslado: 'En traslado', baja: 'De baja' };
 const CONDITION: Record<string, string> = { bueno: 'Bueno', regular: 'Regular', danado: 'Dañado' };
+
+/**
+ * Cuenta por sede lo que necesitan los indicadores (ver SITE_KPIS en shared). Agrupa por la sede del activo; los
+ * préstamos, por la sede desde donde se entregaron. Los activos sin sede salen en una fila aparte.
+ */
+export async function compareSites(db: Db, clock: Clock, orgId: string, days: number): Promise<SiteComparison> {
+  const o = (await db.pool.query('SELECT policy FROM organizations WHERE id = $1', [orgId])).rows[0];
+  const org = { grace: resolvePolicy(o.policy).graceMinutes };
+  const now = clock.now();
+  const from = new Date(now.getTime() - days * DAY);
+  const p = [orgId, from, now];
+  const [sites, assets, loans, overdue, incidents, maint, losses] = await Promise.all([
+    db.pool.query('SELECT id, name FROM sites WHERE org_id = $1 ORDER BY name', [orgId]),
+    db.pool.query(
+      `SELECT site_id, count(*) n, CAST(count(CASE WHEN status IN ('disponible','prestado') THEN 1 END) AS SIGNED) usable,
+              CAST(coalesce(sum(value), 0) AS DOUBLE) val
+         FROM assets WHERE org_id = $1 AND status <> 'baja' GROUP BY site_id`, [orgId]),
+    // Horas en préstamo dentro del periodo (lo que se prestó antes y siguió afuera también cuenta, solo su parte)
+    db.pool.query(
+      `SELECT l.site_id,
+              CAST(count(CASE WHEN l.checked_out_at >= $2 THEN 1 END) AS SIGNED) n,
+              CAST(count(CASE WHEN l.checked_out_at >= $2 AND coalesce(l.returned_at, $3) > l.due_at + INTERVAL ($4) MINUTE THEN 1 END) AS SIGNED) late,
+              CAST(coalesce(sum(TIMESTAMPDIFF(SECOND, GREATEST(l.checked_out_at, $2), LEAST(coalesce(l.returned_at, $3), $3))), 0) / 3600 AS DOUBLE) hours
+         FROM loans l
+        WHERE l.org_id = $1 AND l.checked_out_at <= $3 AND (l.returned_at IS NULL OR l.returned_at >= $2)
+        GROUP BY l.site_id`, [...p, org.grace]),
+    db.pool.query(
+      `SELECT site_id, count(*) n FROM loans WHERE org_id = $1 AND returned_at IS NULL AND due_at + INTERVAL ($2) MINUTE < $3 GROUP BY site_id`,
+      [orgId, org.grace, now]),
+    db.pool.query(
+      `SELECT a.site_id,
+              CAST(count(CASE WHEN i.status IN ('abierta','en_curso') THEN 1 END) AS SIGNED) open,
+              CAST(count(CASE WHEN i.closed_at >= $2 AND i.closed_at <= $3 THEN 1 END) AS SIGNED) closed,
+              CAST(avg(CASE WHEN i.closed_at >= $2 AND i.closed_at <= $3 THEN TIMESTAMPDIFF(SECOND, i.opened_at, i.closed_at) / 3600 END) AS DOUBLE) hours
+         FROM incidents i JOIN assets a ON a.id = i.asset_id WHERE i.org_id = $1 GROUP BY a.site_id`, p),
+    db.pool.query(
+      `SELECT a.site_id, CAST(coalesce(sum(m.cost), 0) AS DOUBLE) cost FROM maintenance m JOIN assets a ON a.id = m.asset_id
+        WHERE m.org_id = $1 AND m.closed_at >= $2 AND m.closed_at <= $3 GROUP BY a.site_id`, p),
+    db.pool.query(
+      `SELECT site_id, CAST(coalesce(sum(value), 0) AS DOUBLE) val FROM assets
+        WHERE org_id = $1 AND status = 'baja' AND retire_kind = ANY($4) AND retired_at >= $2 AND retired_at <= $3 GROUP BY site_id`, [...p, LOSS_KINDS]),
+  ]);
+  const by = (rows: any[]) => new Map(rows.map((r) => [r.site_id ?? null, r]));
+  const [A, L, O, I, M, X] = [assets, loans, overdue, incidents, maint, losses].map((r) => by(r.rows));
+  const counts = (id: string | null): SiteCounts & { closedIncidents: number } => {
+    const a = A.get(id), l = L.get(id), i = I.get(id);
+    return {
+      assets: Number(a?.n ?? 0), usable: Number(a?.usable ?? 0), inventoryValue: Number(a?.val ?? 0),
+      loans: Number(l?.n ?? 0), late: Number(l?.late ?? 0), loanHours: Number(l?.hours ?? 0),
+      overdueNow: Number(O.get(id)?.n ?? 0),
+      openIncidents: Number(i?.open ?? 0), closedIncidents: Number(i?.closed ?? 0), resolutionHours: i?.hours ?? null,
+      maintenanceCost: Number(M.get(id)?.cost ?? 0), lossValue: Number(X.get(id)?.val ?? 0),
+    };
+  };
+  const hours = (now.getTime() - from.getTime()) / 3_600_000;
+  const ids: Array<{ id: string | null; name: string }> = sites.rows.map((s) => ({ id: s.id, name: s.name }));
+  const orphan = counts(null);
+  if (orphan.assets || orphan.loans || orphan.openIncidents || orphan.lossValue) ids.push({ id: null, name: 'Sin sede' });
+  const all = ids.map((s) => ({ s, c: counts(s.id) }));
+  const rows: SiteKpiRow[] = all.map(({ s, c }) => ({ siteId: s.id, name: s.name, values: siteKpis(c, hours) }));
+  return {
+    from: from.toISOString(), to: now.toISOString(), days,
+    sites: rows,
+    total: { siteId: null, name: 'Toda la organización', values: siteKpis(sumCounts(all.map((x) => x.c)), hours) },
+    definitions: SITE_KPIS,
+  };
+}
 
 export async function reportRoutes(app: FastifyInstance, { db, clock }: { db: Db; clock: Clock }) {
   const orgOf = async (orgId: string) => {
@@ -96,6 +163,12 @@ export async function reportRoutes(app: FastifyInstance, { db, clock }: { db: Db
     };
   });
 
+  /** Indicadores comparados entre sedes. */
+  app.get('/metrics/sites', { preHandler: app.requireAuth(ROLES.read) }, async (req) => {
+    const { days } = rangeQuery.parse(req.query);
+    return compareSites(db, clock, req.user.orgId, days);
+  });
+
   async function build(type: ReportType, orgId: string, days: number, siteId: string | undefined, limit: number): Promise<TableDoc> {
     const org = await orgOf(orgId);
     const now = clock.now();
@@ -109,7 +182,14 @@ export async function reportRoutes(app: FastifyInstance, { db, clock }: { db: Db
     let map: (r: any) => Array<string | number | null>;
     let ranged = true;
 
-    if (type === 'inventario') {
+    if (type === 'sedes') {
+      const cmp = await compareSites(db, clock, orgId, days);
+      const unit = { percent: ' (%)', hours: ' (horas)', money: '', count: '' } as const;
+      columns = [{ label: 'Sede', width: 14 }, ...cmp.definitions.map((d): Column => ({ label: `${d.label}${unit[d.unit]}`, width: 9, kind: d.unit === 'money' ? 'money' : 'number' }))];
+      rows = [...cmp.sites, cmp.total];
+      const cell = (u: string, v: number | null) => (v === null ? null : u === 'percent' ? Math.round(v * 100) : u === 'hours' ? Math.round(v) : v);
+      map = (r: SiteKpiRow) => [r.name, ...cmp.definitions.map((d) => cell(d.unit, r.values[d.key]))];
+    } else if (type === 'inventario') {
       ranged = false;
       columns = [
         { label: 'Código', width: 8 }, { label: 'Nombre', width: 16 }, { label: 'Categoría', width: 10 }, { label: 'Sede', width: 10 }, { label: 'Ubicación', width: 10 },
@@ -152,7 +232,7 @@ export async function reportRoutes(app: FastifyInstance, { db, clock }: { db: Db
       map = (r) => [when(r.at), r.actor_name, auditLabel(r.action), Object.entries(r.data).map(([k, v]) => `${k}: ${typeof v === 'object' ? JSON.stringify(v) : v}`).join(' · ').slice(0, 500), r.ip];
     }
     const cut = rows.length > limit;
-    const siteName = siteId && type !== 'auditoria' ? (await db.pool.query('SELECT name FROM sites WHERE id = $1 AND org_id = $2', [siteId, orgId])).rows[0]?.name : null;
+    const siteName = siteId && type !== 'auditoria' && type !== 'sedes' ? (await db.pool.query('SELECT name FROM sites WHERE id = $1 AND org_id = $2', [siteId, orgId])).rows[0]?.name : null;
     return {
       title: `${REPORT_LABEL[type]} · ${org.name}`,
       subtitle: [siteName, ranged ? `Últimos ${days} días` : null, `Generado el ${when(now)}`, cut ? `Se muestran las primeras ${limit} filas: usa un periodo más corto o una sede` : null].filter(Boolean).join(' · '),
@@ -166,6 +246,7 @@ export async function reportRoutes(app: FastifyInstance, { db, clock }: { db: Db
     const q = rangeQuery.extend({ format: z.enum(['xlsx', 'pdf']).default('xlsx') }).parse(req.query);
     if (type === 'auditoria' && !ROLES.manage.includes(req.user.role)) throw new AppError('FORBIDDEN', 'Solo administradores pueden ver la auditoría.');
     if (type === 'auditoria') await assertFeature(db.pool, req.user.orgId, 'auditoria_exportacion', clock.now());
+    if (type === 'sedes') await assertFeature(db.pool, req.user.orgId, 'multisede', clock.now());
     const doc = await build(type, req.user.orgId, q.days, q.siteId, MAX_ROWS[q.format]);
     const file = q.format === 'xlsx' ? await toXlsx(doc) : await toPdf(doc);
     return reply

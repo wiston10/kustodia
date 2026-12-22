@@ -22,6 +22,7 @@ export type Route =
   | { page: 'activos'; id?: string; warranty?: WarrantyFilter }
   | { page: 'personas'; id?: string }
   | { page: 'prestamos'; id?: string }
+  | { page: 'incidencias'; id?: string }
   | { page: 'solicitudes' }
   | { page: 'sedes' }
   | { page: 'ubicacion' }
@@ -35,7 +36,7 @@ export type WarrantyFilter = 'por_vencer' | 'vencida';
 const WARRANTY_FILTERS: WarrantyFilter[] = ['por_vencer', 'vencida'];
 
 const SIMPLE: Page[] = ['panel', 'operaciones', 'escanear', 'reservas', 'solicitudes', 'sedes', 'ubicacion', 'informes', 'asistente'];
-const WITH_ID: Page[] = ['activos', 'personas', 'prestamos'];
+const WITH_ID: Page[] = ['activos', 'personas', 'prestamos', 'incidencias'];
 const ID = /^[\w-]{1,64}$/;
 
 /** De la dirección a la ruta. Lo desconocido (/, /entrar, /registro…) lleva al panel. */
