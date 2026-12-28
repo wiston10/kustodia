@@ -1,0 +1,29 @@
+@startuml
+!include estilo.iuml
+node "Computador" {
+  artifact "Navegador" as nav
+  artifact "Kustodia.exe (Electron)" as exe
+}
+node "Celular" {
+  artifact "kustodia.apk" as apk
+}
+node "Hostinger (Node.js 22)" {
+  artifact "dist/start.cjs\nAPI + web compilada" as srv
+  database "MariaDB" as db
+  artifact "Cron cada 5 min" as cron
+}
+node "GitHub" {
+  artifact "Repositorio" as repo
+  artifact "Actions: tipos, pruebas,\nbuild, secretos, imágenes" as ci
+  artifact "Releases: instaladores" as rel
+}
+cloud "Wompi / Stripe" as pay
+nav --> srv : HTTPS
+exe --> srv : HTTPS
+apk --> srv : HTTPS
+srv --> db : 127.0.0.1:3306
+cron --> srv : POST /internal/jobs
+srv --> pay : HTTPS
+repo --> ci : push o PR
+ci --> rel : etiqueta v*
+@enduml

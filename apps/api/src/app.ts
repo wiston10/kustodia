@@ -218,6 +218,9 @@ export async function buildApp(deps: AppDeps) {
     await app.register(fastifyStatic, {
       root: deps.webDist,
       wildcard: false,
+      // /.well-known/assetlinks.json: enlaza la app de Android con este dominio
+      serveDotFiles: true,
+      dotfiles: 'allow',
       setHeaders(res, file) {
         res.header('Cache-Control', file.includes(`${path.sep}assets${path.sep}`) ? 'public, max-age=31536000, immutable' : 'no-cache');
       },

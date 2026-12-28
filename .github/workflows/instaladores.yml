@@ -1,0 +1,65 @@
+name: Instaladores
+
+# Al subir una etiqueta v1.0.0 compila la app de escritorio en los tres sistemas y la publica con el APK en Releases.
+# También se puede correr a mano desde Actions: en ese caso solo deja los archivos en la ejecución, sin publicar.
+on:
+  push:
+    tags: ['v*']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  escritorio:
+    name: Escritorio (${{ matrix.sistema }})
+    strategy:
+      matrix:
+        include:
+          - { sistema: win, runner: windows-latest }
+          - { sistema: mac, runner: macos-latest }
+          - { sistema: linux, runner: ubuntu-latest }
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 30
+    defaults:
+      run:
+        working-directory: desktop
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: desktop/package-lock.json
+      - run: npm ci --no-audit --no-fund
+      - run: npm test
+      - run: npm run dist:${{ matrix.sistema }}
+      - uses: actions/upload-artifact@v4
+        with:
+          name: escritorio-${{ matrix.sistema }}
+          if-no-files-found: error
+          path: |
+            desktop/dist/*.exe
+            desktop/dist/*.dmg
+            desktop/dist/*.AppImage
+
+  publicar:
+    name: Publicar en Releases
+    if: github.ref_type == 'tag'
+    needs: escritorio
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: escritorio-*
+          merge-multiple: true
+          path: instaladores
+      - name: Agregar el APK
+        run: cp apps/web/public/descargas/kustodia.apk instaladores/
+      - name: Crear la publicación
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release create "$GITHUB_REF_NAME" instaladores/* --title "Kustodia $GITHUB_REF_NAME" --generate-notes

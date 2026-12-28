@@ -1,0 +1,95 @@
+@startuml
+!include estilo.iuml
+hide empty methods
+class Organizacion {
+  nombre
+  sector
+  plan
+  limiteActivos
+  politica : LoanPolicy
+}
+class Usuario {
+  correo
+  rol : owner | admin | operador | consulta
+  activo
+}
+class Sede {
+  nombre
+}
+class Categoria {
+  horasPrestamo
+  exigeFotos
+  exigeFirma
+  exigeAprobacion
+}
+class Activo {
+  codigoQr
+  nombre
+  estado
+  condicion
+  valor
+}
+class Prestatario {
+  codigo
+  nombre
+  activo
+}
+class Prestamo {
+  entregado
+  vence
+  devuelto
+  condicionSalida
+  condicionEntrada
+  --
+  checkout()
+  giveBack()
+  sync()
+}
+class Reserva {
+  desde
+  hasta
+  estado
+}
+class Solicitud {
+  tipo : prestamo | renovacion | dano
+  estado
+}
+class Sancion {
+  tipo : bloqueo | advertencia
+  hasta
+}
+class Mantenimiento {
+  tipo
+  costo
+  abierto
+  cerrado
+}
+class Incidencia {
+  gravedad
+  estado
+}
+class EventoDominio {
+  tipo
+  fecha
+  datos
+}
+Organizacion "1" *-- "*" Usuario
+Organizacion "1" *-- "*" Sede
+Organizacion "1" *-- "*" Categoria
+Organizacion "1" *-- "*" Activo
+Organizacion "1" *-- "*" Prestatario
+Sede "0..1" -- "*" Activo
+Categoria "0..1" -- "*" Activo
+Activo "1" -- "*" Prestamo
+Prestatario "1" -- "*" Prestamo
+Usuario "0..1" -- "*" Prestamo : entrega / recibe
+Activo "1" -- "*" Reserva
+Prestatario "1" -- "*" Reserva
+Prestatario "1" -- "*" Solicitud
+Activo "1" -- "*" Solicitud
+Prestamo "0..1" -- "*" Sancion
+Prestatario "1" -- "*" Sancion
+Activo "1" -- "*" Mantenimiento
+Activo "0..1" -- "*" Incidencia
+Organizacion "1" -- "*" EventoDominio
+@enduml

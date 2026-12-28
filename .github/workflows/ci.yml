@@ -42,6 +42,8 @@ jobs:
         run: npm run typecheck
       - name: Pruebas (shared, web y API contra MariaDB)
         run: npm test
+      - name: Pruebas de la app de escritorio
+        run: npm test --prefix desktop
       - name: Build de API y web
         run: npm run build
       - name: Buscar secretos

@@ -1,0 +1,36 @@
+@startuml
+!include estilo.iuml
+actor Operador as o
+participant "Web, escritorio\no móvil" as w
+participant "API\n/loans/checkout" as a
+participant "Servicio de\npréstamos" as s
+database MariaDB as d
+o -> w : escanea QR del activo y de la persona
+alt con conexión
+  w -> a : POST con token
+  a -> a : valida sesión, rol y datos
+  a -> s : checkout()
+  s -> d : BEGIN, bloquea activo y persona
+  s -> s : comprueba disponibilidad,\nbloqueos, tope, reservas\ny aprobación
+  alt cumple las reglas
+    s -> d : INSERT préstamo, activo = prestado
+    s -> d : INSERT evento y webhooks
+    s -> d : COMMIT
+    s --> a : préstamo
+    a --> w : 201
+    w --> o : préstamo registrado
+  else no cumple
+    s -> d : ROLLBACK
+    a --> w : 409 con código y motivo
+    w --> o : explica por qué no
+  end
+else sin conexión
+  w -> w : guarda en la cola con clientId
+  w --> o : queda pendiente
+  ... vuelve la conexión ...
+  w -> a : POST /loans/sync
+  a -> s : cada operación, en orden
+  note right of s : un clientId repetido\nno crea otro préstamo
+  a --> w : resultado por operación
+end
+@enduml

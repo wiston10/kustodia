@@ -1,0 +1,76 @@
+{
+  "name": "kustodia-escritorio",
+  "productName": "Kustodia",
+  "version": "1.0.0",
+  "private": true,
+  "description": "App de escritorio de Kustodia para Windows, macOS y Linux.",
+  "author": "Kustodia",
+  "main": "src/main.cjs",
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "start": "electron .",
+    "test": "node --test \"test/*.test.cjs\"",
+    "dist:win": "electron-builder --win --x64",
+    "dist:mac": "electron-builder --mac --universal",
+    "dist:linux": "electron-builder --linux --x64"
+  },
+  "devDependencies": {
+    "electron": "45.8.2",
+    "electron-builder": "26.18.0"
+  },
+  "build": {
+    "appId": "co.kustodia.escritorio",
+    "productName": "Kustodia",
+    "files": [
+      "src/**/*"
+    ],
+    "directories": {
+      "buildResources": "build",
+      "output": "dist"
+    },
+    "electronLanguages": [
+      "es",
+      "es-419",
+      "en-US"
+    ],
+    "win": {
+      "target": [
+        "nsis",
+        "portable"
+      ]
+    },
+    "nsis": {
+      "artifactName": "Kustodia-Instalador-${version}.${ext}",
+      "oneClick": false,
+      "perMachine": false,
+      "allowToChangeInstallationDirectory": true,
+      "shortcutName": "Kustodia",
+      "language": "3082"
+    },
+    "portable": {
+      "artifactName": "Kustodia-Portable-${version}.${ext}"
+    },
+    "mac": {
+      "target": [
+        "dmg"
+      ],
+      "category": "public.app-category.business",
+      "artifactName": "Kustodia-${version}.${ext}",
+      "extendInfo": {
+        "NSCameraUsageDescription": "Kustodia usa la cámara para escanear códigos y tomar fotos de los activos.",
+        "NSLocationUsageDescription": "Kustodia guarda dónde se presta un activo solo si la organización lo activa."
+      },
+      "identity": "-"
+    },
+    "linux": {
+      "target": [
+        "AppImage"
+      ],
+      "category": "Office",
+      "artifactName": "Kustodia-${version}.${ext}"
+    },
+    "publish": null
+  }
+}

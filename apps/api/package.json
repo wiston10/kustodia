@@ -10,6 +10,7 @@
     "start": "node dist/server.js",
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
+    "coverage": "vitest run --coverage --coverage.include=src/** --coverage.reporter=json-summary --coverage.reporter=text-summary",
     "migrate": "tsx --env-file=../../.env src/db/migrate.ts",
     "superadmin": "tsx --env-file=../../.env src/db/createSuperadmin.ts"
   },

@@ -1,0 +1,45 @@
+@startuml
+!include estilo.iuml
+package "Clientes" {
+  [Sitio web\nReact 19, PWA] as web
+  [App de escritorio\nElectron] as esc
+  [App móvil Android\nTWA (.apk)] as mov
+}
+package "API (Fastify 5, TypeScript)" {
+  [Autenticación y roles] as auth
+  [Préstamos y devoluciones] as loans
+  [Inventario, sedes\ny mantenimiento] as inv
+  [Solicitudes, incidencias\ny reglas] as flow
+  [Planes y cobro] as bill
+  [Eventos, avisos\ny webhooks] as ev
+  [Tareas periódicas] as jobs
+}
+[packages/shared\nTipos y reglas puras] as shared
+database "MariaDB 10.11" as db
+cloud "Wompi / Stripe" as pay
+cloud "SMTP / WhatsApp" as msg
+cloud "Sistemas del cliente" as ext
+esc ..> web : muestra
+mov ..> web : muestra
+web --> auth : HTTPS /api/v1
+auth --> loans
+auth --> inv
+auth --> flow
+auth --> bill
+loans --> ev
+inv --> ev
+flow --> ev
+jobs --> ev
+jobs --> bill
+web ..> shared
+loans ..> shared
+bill ..> shared
+loans --> db
+inv --> db
+flow --> db
+bill --> db
+ev --> db
+bill --> pay
+ev --> msg
+ev --> ext : webhooks firmados
+@enduml

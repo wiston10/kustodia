@@ -131,7 +131,7 @@ export function CalendarPage({ go, can, asset: initial }: { go: (r: Route) => vo
             <ul className="divide-y divide-slate-100 text-sm">
               {selected.map((i) => (
                 <li key={i.id} className="py-2">
-                  <button className="font-medium text-brand-700" onClick={() => go({ page: 'activos', id: i.assetId })}>{i.assetName}</button>
+                  <button className="text-left font-medium text-brand-700" onClick={() => go({ page: 'activos', id: i.assetId })}>{i.assetName}</button>
                   <span className={`ml-2 rounded px-1.5 text-xs ${chip(i)}`}>{i.overdue ? 'Vencido' : i.kind === 'reserva' ? 'Reserva' : 'Préstamo'}</span>
                   <div className="text-xs text-slate-500">{i.borrowerName} · {timeFmt.format(i.start)} – {i.overdue ? 'sin devolver' : timeFmt.format(i.end)}</div>
                   {i.reservation && can.operate && withReservations && (

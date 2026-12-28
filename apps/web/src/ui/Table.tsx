@@ -66,7 +66,7 @@ export function DataTable<T>({
   const hide = (c: Column<T>) => (c.hideOnMobile ? 'hidden md:table-cell' : '');
 
   return (
-    <div className="overflow-x-auto">
+    <div className="relative overflow-x-auto">
       <table className="w-full text-sm">
         <caption className="sr-only">{caption}</caption>
         <thead className="border-b border-line bg-surface-muted text-left text-xs font-semibold uppercase tracking-wide text-ink-subtle">

@@ -1,0 +1,25 @@
+skinparam shadowing false
+skinparam defaultFontName Helvetica
+skinparam defaultFontSize 18
+skinparam nodesep 20
+skinparam ranksep 30
+skinparam backgroundColor white
+skinparam ArrowColor #334155
+skinparam roundCorner 8
+skinparam {
+  ActorBorderColor #0f766e
+  UsecaseBackgroundColor #f0fdfa
+  UsecaseBorderColor #0f766e
+  ComponentBackgroundColor #f0fdfa
+  ComponentBorderColor #0f766e
+  ClassBackgroundColor #f0fdfa
+  ClassBorderColor #0f766e
+  StateBackgroundColor #f0fdfa
+  StateBorderColor #0f766e
+  NodeBackgroundColor #f8fafc
+  NodeBorderColor #334155
+  ParticipantBackgroundColor #f0fdfa
+  ParticipantBorderColor #0f766e
+  NoteBackgroundColor #fefce8
+  NoteBorderColor #a16207
+}

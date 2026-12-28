@@ -59,9 +59,13 @@ kustodia/
 ├── apps/
 │   ├── api/          API REST (Fastify + TypeScript + MySQL)
 │   └── web/          Aplicación React: panel, escáner con cámara, activos, personas, ajustes
+├── desktop/          App de escritorio (Electron) para Windows, macOS y Linux
+├── mobile/           App móvil para Android y iPhone
 ├── packages/
 │   └── shared/       Tipos, reglas de préstamo, plantillas por sector y formato del QR
 ├── db/migrations/    Migraciones SQL, se aplican en orden
+├── calidad/          Script que mide complejidad, duplicación y cobertura
+├── docs/proyecto/    Diagramas UML, código limpio, normas ISO, pruebas y métricas
 ├── amplify.yml       Build de la web en AWS Amplify
 └── .env.example      Plantilla de variables de entorno (el .env real nunca se sube)
 ```
@@ -215,6 +219,8 @@ encolando préstamos sin conexión.
 npm run typecheck   # Tipos en shared, api y web
 npm run test        # shared, web y API contra una MariaDB real
 npm run build       # Compila la API y la web
+npm run coverage    # Pruebas con cobertura (deja el detalle en coverage/ de cada paquete)
+npm test --prefix desktop   # App de escritorio
 ```
 
 Los tests de la API crean y borran su propia base de datos. Necesitan `TEST_DATABASE_URL` en el `.env`, con un
@@ -446,6 +452,11 @@ abogado.**
 - Borrado automático de firmas y fotos de personas pasado el tiempo que se elija.
 - Si los activos de la organización superan 100.000 UVT, también hay que registrar las bases de datos ante la SIC.
 
+### App de escritorio
+
+La carpeta `desktop/` tiene la app de Windows, macOS y Linux. Los instaladores se descargan de
+[Releases](https://github.com/wiston10/kustodia/releases). Ver [desktop/README.md](desktop/README.md).
+
 ### App para iPhone y Android
 
 La carpeta `mobile/` empaqueta la web con Capacitor. Ver [mobile/README.md](mobile/README.md).
@@ -545,6 +556,14 @@ Todas las rutas cuelgan de `/api/v1`.
 - La web se sirve con una política de contenido (CSP) que solo deja correr scripts del propio sitio.
 - Los cambios comerciales que hace el super admin (plan, límites, excepciones, suspensión) piden motivo y quedan en un
   registro comercial con el antes y el después.
+
+## Documentación del proyecto de calidad
+
+- [Diagramas UML](docs/proyecto/uml.md)
+- [Informe de código limpio](docs/proyecto/codigo-limpio.md)
+- [Normas ISO 9001, 27001, 25010 y 29119](docs/proyecto/normas-iso.md)
+- [Plan y evidencias de pruebas](docs/proyecto/pruebas.md)
+- [Reporte métrico](docs/proyecto/reporte-metrico.md)
 
 ## Documentación técnica
 

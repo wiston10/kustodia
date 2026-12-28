@@ -1,0 +1,13 @@
+{
+  "name": "kustodia-calidad",
+  "private": true,
+  "description": "Métricas de calidad del código (complejidad, duplicación, cobertura). Uso: ver docs/proyecto/reporte-metrico.md",
+  "type": "module",
+  "scripts": { "metricas": "node metricas.mjs" },
+  "devDependencies": {
+    "eslint": "^9.39.0",
+    "jscpd": "^4.0.5",
+    "typescript": "~5.8.2",
+    "typescript-eslint": "^8.46.0"
+  }
+}

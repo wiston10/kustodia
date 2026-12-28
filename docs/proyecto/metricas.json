@@ -1,0 +1,166 @@
+{
+  "api": {
+    "archivos": 63,
+    "lineas": 9181,
+    "funciones": 921,
+    "lineasPorFuncion": 14.14,
+    "complejidadMedia": 2.82,
+    "funcionesSobre10": 33,
+    "funcionesSobre20": 7,
+    "masComplejas": [
+      {
+        "valor": 42,
+        "donde": "apps/api/src/modules/loans.ts:82"
+      },
+      {
+        "valor": 27,
+        "donde": "apps/api/src/modules/loans.ts:215"
+      },
+      {
+        "valor": 25,
+        "donde": "apps/api/src/modules/reports.ts:78"
+      },
+      {
+        "valor": 23,
+        "donde": "apps/api/src/lib/assistant.ts:107"
+      },
+      {
+        "valor": 23,
+        "donde": "apps/api/src/modules/dashboard.ts:52"
+      }
+    ],
+    "usosDeAny": 58,
+    "bloquesVacios": 0,
+    "duplicacion": {
+      "clones": 7,
+      "porcentaje": 0.48
+    },
+    "cobertura": {
+      "lineas": 93.04,
+      "ramas": 83.86,
+      "funciones": 95.08
+    }
+  },
+  "web": {
+    "archivos": 67,
+    "lineas": 10891,
+    "funciones": 1572,
+    "lineasPorFuncion": 8.7,
+    "complejidadMedia": 2.32,
+    "funcionesSobre10": 46,
+    "funcionesSobre20": 12,
+    "masComplejas": [
+      {
+        "valor": 51,
+        "donde": "apps/web/src/pages/Scan.tsx:37"
+      },
+      {
+        "valor": 42,
+        "donde": "apps/web/src/pages/Scan.tsx:182"
+      },
+      {
+        "valor": 41,
+        "donde": "apps/web/src/pages/Assets.tsx:276"
+      },
+      {
+        "valor": 34,
+        "donde": "apps/web/src/pages/Assets.tsx:25"
+      },
+      {
+        "valor": 30,
+        "donde": "apps/web/src/pages/Incidents.tsx:243"
+      }
+    ],
+    "usosDeAny": 3,
+    "bloquesVacios": 0,
+    "duplicacion": {
+      "clones": 11,
+      "porcentaje": 0.58
+    },
+    "cobertura": {
+      "lineas": 3.04,
+      "ramas": 71.79,
+      "funciones": 39.09
+    }
+  },
+  "compartido": {
+    "archivos": 26,
+    "lineas": 2439,
+    "funciones": 138,
+    "lineasPorFuncion": 4.64,
+    "complejidadMedia": 2.83,
+    "funcionesSobre10": 7,
+    "funcionesSobre20": 1,
+    "masComplejas": [
+      {
+        "valor": 24,
+        "donde": "packages/shared/src/idcard.ts:96"
+      },
+      {
+        "valor": 18,
+        "donde": "packages/shared/src/entitlements.ts:172"
+      },
+      {
+        "valor": 15,
+        "donde": "packages/shared/src/automation.ts:62"
+      },
+      {
+        "valor": 14,
+        "donde": "packages/shared/src/idcard.ts:53"
+      },
+      {
+        "valor": 13,
+        "donde": "packages/shared/src/importing.ts:59"
+      }
+    ],
+    "usosDeAny": 0,
+    "bloquesVacios": 0,
+    "duplicacion": {
+      "clones": 0,
+      "porcentaje": 0
+    },
+    "cobertura": {
+      "lineas": 93.94,
+      "ramas": 90.08,
+      "funciones": 75.86
+    }
+  },
+  "escritorio": {
+    "archivos": 5,
+    "lineas": 236,
+    "funciones": 39,
+    "lineasPorFuncion": 5.03,
+    "complejidadMedia": 2.13,
+    "funcionesSobre10": 0,
+    "funcionesSobre20": 0,
+    "masComplejas": [
+      {
+        "valor": 7,
+        "donde": "desktop/src/navegacion.cjs:15"
+      },
+      {
+        "valor": 6,
+        "donde": "desktop/src/navegacion.cjs:28"
+      },
+      {
+        "valor": 5,
+        "donde": "desktop/src/main.cjs:51"
+      },
+      {
+        "valor": 4,
+        "donde": "desktop/src/ventana.cjs:7"
+      },
+      {
+        "valor": 4,
+        "donde": "desktop/src/ventana.cjs:10"
+      }
+    ],
+    "usosDeAny": 0,
+    "bloquesVacios": 0,
+    "duplicacion": {
+      "clones": 0,
+      "porcentaje": 0
+    },
+    "cobertura": null
+  }
+}

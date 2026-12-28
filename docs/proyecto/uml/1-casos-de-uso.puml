@@ -1,0 +1,46 @@
+@startuml
+!include estilo.iuml
+left to right direction
+actor "Operador" as op
+actor "Administrador\no dueño" as ad
+actor "Consulta" as co
+actor "Prestatario" as pr
+actor "Super admin" as sa
+actor "Pasarela de pago" as pa
+ad --|> op
+op --|> co
+rectangle Kustodia {
+  usecase "Ver panel e inventario" as U0
+  usecase "Prestar un activo" as U1
+  usecase "Recibir una devolución" as U2
+  usecase "Escanear QR o carnet" as U3
+  usecase "Trabajar sin conexión" as U4
+  usecase "Registrar incidencia" as U5
+  usecase "Gestionar activos" as U6
+  usecase "Aprobar solicitudes" as U7
+  usecase "Configurar reglas\ny usuarios" as U8
+  usecase "Consultar informes" as U9
+  usecase "Pagar el plan\n(solo el dueño)" as U10
+  usecase "Pedir un activo\no reportar un daño" as U11
+  usecase "Ver mis préstamos" as U12
+  usecase "Administrar organizaciones\ny planes" as U13
+}
+co --> U0
+co --> U9
+op --> U1
+op --> U2
+op --> U5
+U1 ..> U3 : <<include>>
+U2 ..> U3 : <<include>>
+U4 ..> U1 : <<extend>>
+U4 ..> U2 : <<extend>>
+U5 ..> U2 : <<extend>>
+ad --> U6
+ad --> U7
+ad --> U8
+ad --> U10
+U10 -- pa
+pr --> U11
+pr --> U12
+sa --> U13
+@enduml

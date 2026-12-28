@@ -10,6 +10,8 @@ const web = mkdtempSync(path.join(tmpdir(), 'kustodia-web-'));
 mkdirSync(path.join(web, 'assets'));
 writeFileSync(path.join(web, 'index.html'), '<!doctype html><title>Kustodia</title>');
 writeFileSync(path.join(web, 'assets', 'app.js'), 'console.log(1)');
+mkdirSync(path.join(web, '.well-known'));
+writeFileSync(path.join(web, '.well-known', 'assetlinks.json'), '[]');
 const TOKEN = 'clave-de-tareas-de-pruebas-0123456789abcdef';
 
 let t: TestApp;
@@ -31,6 +33,12 @@ describe('sitio único', () => {
     expect((await t.app.inject({ method: 'GET', url: '/assets/falta.js' })).statusCode).toBe(404);
     expect((await t.app.inject({ method: 'GET', url: '/api/v1/no-existe' })).statusCode).toBe(404);
     expect((await t.call('GET', '/health')).status).toBe(200);
+  });
+
+  it('publica el enlace con la app de Android', async () => {
+    const links = await t.app.inject({ method: 'GET', url: '/.well-known/assetlinks.json' });
+    expect(links.statusCode).toBe(200);
+    expect(links.headers['content-type']).toContain('application/json');
   });
 
   it('corre las tareas solo con la clave del cron', async () => {

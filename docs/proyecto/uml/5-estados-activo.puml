@@ -1,0 +1,20 @@
+@startuml
+!include estilo.iuml
+hide empty description
+state "Disponible" as D
+state "Prestado" as P
+state "Mantenimiento" as M
+state "Traslado" as T
+state "Baja" as B
+[*] --> D : crear
+D --> P : prestar
+P --> D : devolver sin daño
+P --> M : devolver dañado
+D --> M : abrir mantenimiento
+M --> D : cerrar mantenimiento
+D --> T : despachar a otra sede
+T --> D : recibir o cancelar
+D --> B : dar de baja
+M --> B : dar de baja
+B --> [*]
+@enduml
